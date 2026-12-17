@@ -1,0 +1,1079 @@
+package com.vivi.browser.feature.browser
+
+import android.content.Context
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.vivi.browser.data.dao.BookmarkDao
+import com.vivi.browser.data.dao.HistoryDao
+import com.vivi.browser.data.dao.TabDao
+import com.vivi.browser.data.entity.BookmarkEntity
+import com.vivi.browser.data.entity.HistoryEntity
+import com.vivi.browser.data.entity.TabEntity
+import com.vivi.browser.data.prefs.UserPreferences
+import com.vivi.browser.download.DownloadFileActions
+import com.vivi.browser.download.DownloadHelper
+import com.vivi.browser.download.DownloadListItem
+import com.vivi.browser.download.VideoUrls
+import com.vivi.browser.reader.ArticleContent
+import com.vivi.browser.web.BrowserTab
+import com.vivi.browser.web.HomePageModes
+import com.vivi.browser.web.isPlaceholderHome
+import com.vivi.browser.web.isViviWelcomeUrl
+import com.vivi.browser.web.normalizeTabPageUrl
+import com.vivi.browser.web.omniboxDisplayUrl
+import com.vivi.browser.web.DetectedVideo
+import com.vivi.browser.web.SearchEngines
+import com.vivi.browser.web.SearchTemplateValidation
+import com.vivi.browser.web.SearchTemplateValidator
+import android.webkit.WebSettings
+import com.vivi.browser.player.VideoPlaybackCache
+import com.vivi.browser.web.VideoPrecheckStatus
+import com.vivi.browser.web.VideoPrechecker
+import com.vivi.browser.web.WebViewCookies
+import com.vivi.browser.web.VideoUrlKeys
+import com.vivi.browser.feature.browser.ui.TabSnapshotCapture
+import com.vivi.browser.feature.browser.ui.TabSnapshotStore
+import com.vivi.browser.web.WebNavigationHolder
+import com.vivi.browser.web.ExternalUriBlockRules
+import com.vivi.browser.web.externalSchemeHint
+import com.vivi.browser.web.isAutoOpenExternalUri
+import com.vivi.browser.web.tryOpenExternalUri
+import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import javax.inject.Inject
+
+data class BrowserUiState(
+    val tabs: List<BrowserTab> = listOf(BrowserTab()),
+    val activeTabId: String = "",
+    val omniboxText: String = "",
+    val chromeVisible: Boolean = true,
+    val showTabOverview: Boolean = false,
+    val showBookmarks: Boolean = false,
+    val showHistory: Boolean = false,
+    val showSettings: Boolean = false,
+    val showBrowserMenu: Boolean = false,
+    val showDownloads: Boolean = false,
+    /** 进入下载页时短暂高亮对应视频来源的条目（约 1s） */
+    val downloadsHighlightVideoUrl: String? = null,
+    val showVideoPicker: Boolean = false,
+    val readerArticle: ArticleContent? = null,
+    val readerSourceUrl: String = "",
+    val videoUrl: String? = null,
+    val videoReferer: String? = null,
+    val videoPlaylist: List<DetectedVideo> = emptyList(),
+    val adblockEnabled: Boolean = true,
+    val readerFontSp: Float = 18f,
+    val darkInject: Boolean = false,
+    val searchEngineId: String = "baidu",
+    val customSearchTemplate: String = "https://www.baidu.com/s?wd=%s",
+    val videoPrecheckEnabled: Boolean = true,
+    val videoPlaybackCacheEnabled: Boolean = true,
+    val homePageMode: String = HomePageModes.WELCOME,
+    val customHomeUrl: String = "",
+    val externalUriBlockRules: Set<String> = emptySet(),
+    val externalUriPrompt: ExternalUriPrompt? = null,
+    val omniboxDismissFocusNonce: Long = 0L,
+    val hideVideoResourceBar: Boolean = false,
+    val videoFabOffsetEndDp: Float = 0f,
+    val videoFabOffsetBottomDp: Float = UserPreferences.VIDEO_FAB_OFFSET_BOTTOM_UNSET,
+    val showVideoBarDismissDialog: Boolean = false,
+    val videoDownloadPrompt: VideoDownloadPrompt? = null,
+) {
+    val activeTab: BrowserTab?
+        get() = tabs.find { it.id == activeTabId } ?: tabs.firstOrNull()
+}
+
+fun BrowserTab.playableVideos(): List<DetectedVideo> =
+    detectedVideos.filter { it.isListedForPlayback }
+
+fun BrowserTab.videosCheckingCount(): Int =
+    detectedVideos.count { it.precheckStatus == VideoPrecheckStatus.CHECKING }
+
+data class ExternalUriPrompt(
+    val url: String,
+    val pageUrl: String,
+    val message: String,
+)
+
+data class VideoDownloadPrompt(
+    val url: String,
+    val referer: String?,
+)
+
+@HiltViewModel
+class BrowserViewModel @Inject constructor(
+    @ApplicationContext private val appContext: Context,
+    private val tabDao: TabDao,
+    private val historyDao: HistoryDao,
+    private val bookmarkDao: BookmarkDao,
+    private val userPreferences: UserPreferences,
+    private val downloadHelper: DownloadHelper,
+) : ViewModel() {
+
+    private val bootTab = BrowserTab(url = BrowserTab.DEFAULT_HOME)
+    private val tabsFlow = MutableStateFlow(listOf(bootTab))
+    private val activeId = MutableStateFlow(bootTab.id)
+    private val omnibox = MutableStateFlow(bootTab.url.omniboxDisplayUrl())
+    private val chromeVisible = MutableStateFlow(true)
+    private val overlay = MutableStateFlow(Overlay.None)
+    private val reader = MutableStateFlow<Pair<ArticleContent, String>?>(null)
+    private val video = MutableStateFlow<VideoPlaybackState?>(null)
+
+    data class BriefMessage(
+        val text: String,
+        val actionOpenDownloads: Boolean = false,
+    )
+
+    private val _briefMessage = MutableSharedFlow<BriefMessage>(extraBufferCapacity = 8)
+    val briefMessage: SharedFlow<BriefMessage> = _briefMessage.asSharedFlow()
+
+    private val _customSearchTest = MutableStateFlow<SearchTemplateValidation?>(null)
+    val customSearchTest: StateFlow<SearchTemplateValidation?> = _customSearchTest.asStateFlow()
+
+    private val externalUriPrompt = MutableStateFlow<ExternalUriPrompt?>(null)
+    private val omniboxDismissFocusNonce = MutableStateFlow(0L)
+    private val videoBarDismissDialog = MutableStateFlow(false)
+    private val videoDownloadPrompt = MutableStateFlow<VideoDownloadPrompt?>(null)
+
+    fun notifyBrief(message: String, openDownloads: Boolean = false) {
+        if (message.isNotBlank()) {
+            _briefMessage.tryEmit(BriefMessage(message, openDownloads))
+        }
+    }
+
+    fun onDownloadEnqueued(message: String = "已加入下载") {
+        notifyBrief(message, openDownloads = true)
+    }
+
+    fun clearCustomSearchTest() {
+        _customSearchTest.value = null
+    }
+
+    fun testCustomSearchTemplate(template: String) {
+        val trimmed = template.trim()
+        val local = SearchTemplateValidator.validateLocal(trimmed)
+        if (!local.ok) {
+            _customSearchTest.value = local
+            return
+        }
+        _customSearchTest.value = SearchTemplateValidation(
+            ok = false,
+            summary = "正在测试…",
+        )
+        viewModelScope.launch(Dispatchers.IO) {
+            val ua = WebSettings.getDefaultUserAgent(appContext)
+            val result = SearchTemplateValidator.probeNetwork(trimmed, ua)
+            withContext(Dispatchers.Main) {
+                _customSearchTest.value = result
+            }
+        }
+    }
+
+    fun requestExternalUri(url: String) {
+        if (url.isBlank()) return
+        if (isAutoOpenExternalUri(url)) {
+            val wv = WebNavigationHolder.getWebView(activeId.value)
+            tryOpenExternalUri(appContext, wv, url)
+            return
+        }
+        val pageUrl = uiState.value.activeTab?.url.orEmpty()
+        val rules = uiState.value.externalUriBlockRules
+        if (ExternalUriBlockRules.isBlocked(url, pageUrl, rules)) {
+            notifyBrief("已拦截 App 调起链接")
+            return
+        }
+        externalUriPrompt.value = ExternalUriPrompt(
+            url = url,
+            pageUrl = pageUrl,
+            message = externalSchemeHint(url),
+        )
+    }
+
+    fun acceptExternalUriPrompt() {
+        val prompt = externalUriPrompt.value ?: return
+        externalUriPrompt.value = null
+        val wv = WebNavigationHolder.getWebView(activeId.value)
+        if (!tryOpenExternalUri(appContext, wv, prompt.url)) {
+            notifyBrief(externalSchemeHint(prompt.url))
+        }
+    }
+
+    fun dismissExternalUriPrompt() {
+        externalUriPrompt.value = null
+    }
+
+    fun blockExternalUriBySchemeFromPrompt() {
+        val prompt = externalUriPrompt.value ?: return
+        val scheme = ExternalUriBlockRules.parseSchemeFromUrl(prompt.url) ?: return
+        externalUriPrompt.value = null
+        val rule = ExternalUriBlockRules.ruleForScheme(scheme)
+        viewModelScope.launch {
+            userPreferences.addExternalUriBlockRule(rule)
+            notifyBrief("已拦截 ${scheme}:// 调起，可在设置中删除")
+        }
+    }
+
+    fun blockExternalUriByHostFromPrompt() {
+        val prompt = externalUriPrompt.value ?: return
+        val host = ExternalUriBlockRules.parsePageHost(prompt.pageUrl) ?: run {
+            notifyBrief("当前页面无有效网址，无法按网站拦截")
+            return
+        }
+        externalUriPrompt.value = null
+        val rule = ExternalUriBlockRules.ruleForPageHost(host)
+        viewModelScope.launch {
+            userPreferences.addExternalUriBlockRule(rule)
+            notifyBrief("已拦截来自 $host 的 App 调起，可在设置中删除")
+        }
+    }
+
+    fun removeExternalUriBlockRule(rule: String) {
+        viewModelScope.launch {
+            userPreferences.removeExternalUriBlockRule(rule)
+        }
+    }
+
+    fun setVideoFabOffset(endDp: Float, bottomDp: Float) {
+        viewModelScope.launch {
+            userPreferences.setVideoFabOffset(endDp, bottomDp)
+        }
+    }
+
+    private val coreState = combine(
+        combine(tabsFlow, activeId, omnibox, chromeVisible, overlay) { tabs, aid, ob, chrome, ov ->
+            Quint(tabs, aid, ob, chrome, ov)
+        },
+        combine(reader, video) { art, vid ->
+            art to vid
+        },
+    ) { q, av ->
+        CoreSnapshot(
+            tabs = q.tabs,
+            activeId = q.aid,
+            omnibox = q.ob,
+            chromeVisible = q.chrome,
+            overlay = q.ov,
+            reader = av.first,
+            video = av.second,
+        )
+    }
+
+    private data class Quint<A, B, C, D, E>(
+        val tabs: A,
+        val aid: B,
+        val ob: C,
+        val chrome: D,
+        val ov: E,
+    )
+
+    private val prefsFlow = combine(
+        combine(
+            userPreferences.adblockEnabled,
+            userPreferences.readerFontSp,
+            userPreferences.darkInject,
+        ) { adblock, readerSp, dark -> Triple(adblock, readerSp, dark) },
+        combine(
+            userPreferences.searchEngineId,
+            userPreferences.customSearchTemplate,
+            userPreferences.videoPrecheckEnabled,
+            userPreferences.videoPlaybackCacheEnabled,
+        ) { engineId, customTpl, videoPrecheck, playbackCache ->
+            SearchAndVideoPrefs(engineId, customTpl, videoPrecheck, playbackCache)
+        },
+        combine(
+            userPreferences.homePageMode,
+            userPreferences.customHomeUrl,
+        ) { homeMode, homeUrl -> homeMode to homeUrl },
+        combine(
+            userPreferences.hideVideoResourceBar,
+            userPreferences.externalUriBlockRules,
+            userPreferences.videoFabOffsetEnd,
+            userPreferences.videoFabOffsetBottom,
+        ) { hideVideoBar, uriRules, fabEnd, fabBottom ->
+            Quad(hideVideoBar, uriRules, fabEnd, fabBottom)
+        },
+    ) { (adblock, readerSp, dark), searchPrefs, (homeMode, homeUrl), (hideVideoBar, uriRules, fabEnd, fabBottom) ->
+        UserPrefsSnapshot(
+            adblock = adblock,
+            readerSp = readerSp,
+            dark = dark,
+            searchEngineId = searchPrefs.searchEngineId,
+            customSearchTemplate = searchPrefs.customSearchTemplate,
+            videoPrecheck = searchPrefs.videoPrecheck,
+            videoPlaybackCacheEnabled = searchPrefs.videoPlaybackCacheEnabled,
+            homePageMode = homeMode,
+            customHomeUrl = homeUrl,
+            hideVideoResourceBar = hideVideoBar,
+            externalUriBlockRules = uriRules,
+            videoFabOffsetEndDp = fabEnd,
+            videoFabOffsetBottomDp = fabBottom,
+        )
+    }
+
+    private val downloadsHighlightVideoUrl = MutableStateFlow<String?>(null)
+    private var downloadsHighlightClearJob: Job? = null
+
+    private val overlayUiFlow = combine(
+        externalUriPrompt,
+        omniboxDismissFocusNonce,
+        videoBarDismissDialog,
+        videoDownloadPrompt,
+        downloadsHighlightVideoUrl,
+    ) { uriPrompt, dismissNonce, videoBarDismiss, videoDlPrompt, highlightUrl ->
+        OverlayUiSnapshot(
+            externalUriPrompt = uriPrompt,
+            omniboxDismissNonce = dismissNonce,
+            showVideoBarDismissDialog = videoBarDismiss,
+            videoDownloadPrompt = videoDlPrompt,
+            downloadsHighlightVideoUrl = highlightUrl,
+        )
+    }
+
+    val uiState: StateFlow<BrowserUiState> = combine(
+        coreState,
+        prefsFlow,
+        overlayUiFlow,
+    ) { core, prefs, overlayUi ->
+        BrowserUiState(
+            tabs = core.tabs,
+            activeTabId = core.activeId.ifBlank { core.tabs.firstOrNull()?.id.orEmpty() },
+            omniboxText = core.omnibox.omniboxDisplayUrl(),
+            chromeVisible = core.chromeVisible,
+            showTabOverview = core.overlay == Overlay.Tabs,
+            showBookmarks = core.overlay == Overlay.Bookmarks,
+            showHistory = core.overlay == Overlay.History,
+            showSettings = core.overlay == Overlay.Settings,
+            showBrowserMenu = core.overlay == Overlay.Menu,
+            showDownloads = core.overlay == Overlay.Downloads,
+            showVideoPicker = core.overlay == Overlay.Videos,
+            readerArticle = core.reader?.first,
+            readerSourceUrl = core.reader?.second.orEmpty(),
+            videoUrl = core.video?.currentUrl,
+            videoReferer = core.video?.referer,
+            videoPlaylist = core.video?.playlist.orEmpty(),
+            adblockEnabled = prefs.adblock,
+            readerFontSp = prefs.readerSp,
+            darkInject = prefs.dark,
+            searchEngineId = prefs.searchEngineId,
+            customSearchTemplate = prefs.customSearchTemplate,
+            videoPrecheckEnabled = prefs.videoPrecheck,
+            videoPlaybackCacheEnabled = prefs.videoPlaybackCacheEnabled,
+            homePageMode = prefs.homePageMode,
+            customHomeUrl = prefs.customHomeUrl,
+            externalUriBlockRules = prefs.externalUriBlockRules,
+            externalUriPrompt = overlayUi.externalUriPrompt,
+            omniboxDismissFocusNonce = overlayUi.omniboxDismissNonce,
+            hideVideoResourceBar = prefs.hideVideoResourceBar,
+            videoFabOffsetEndDp = prefs.videoFabOffsetEndDp,
+            videoFabOffsetBottomDp = prefs.videoFabOffsetBottomDp,
+            showVideoBarDismissDialog = overlayUi.showVideoBarDismissDialog,
+            videoDownloadPrompt = overlayUi.videoDownloadPrompt,
+            downloadsHighlightVideoUrl = overlayUi.downloadsHighlightVideoUrl,
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), BrowserUiState())
+
+    private data class OverlayUiSnapshot(
+        val externalUriPrompt: ExternalUriPrompt?,
+        val omniboxDismissNonce: Long,
+        val showVideoBarDismissDialog: Boolean,
+        val videoDownloadPrompt: VideoDownloadPrompt?,
+        val downloadsHighlightVideoUrl: String?,
+    )
+
+    private data class SearchAndVideoPrefs(
+        val searchEngineId: String,
+        val customSearchTemplate: String,
+        val videoPrecheck: Boolean,
+        val videoPlaybackCacheEnabled: Boolean,
+    )
+
+    private data class UserPrefsSnapshot(
+        val adblock: Boolean,
+        val readerSp: Float,
+        val dark: Boolean,
+        val searchEngineId: String,
+        val customSearchTemplate: String,
+        val videoPrecheck: Boolean,
+        val videoPlaybackCacheEnabled: Boolean,
+        val homePageMode: String,
+        val customHomeUrl: String,
+        val hideVideoResourceBar: Boolean,
+        val externalUriBlockRules: Set<String>,
+        val videoFabOffsetEndDp: Float,
+        val videoFabOffsetBottomDp: Float,
+    )
+
+    private data class Quad<A, B, C, D>(
+        val first: A,
+        val second: B,
+        val third: C,
+        val fourth: D,
+    )
+
+    private enum class Overlay { None, Tabs, Bookmarks, History, Menu, Settings, Downloads, Videos }
+
+    private data class VideoPlaybackState(
+        val currentUrl: String,
+        val referer: String?,
+        val playlist: List<DetectedVideo>,
+    )
+
+    private data class CoreSnapshot(
+        val tabs: List<BrowserTab>,
+        val activeId: String,
+        val omnibox: String,
+        val chromeVisible: Boolean,
+        val overlay: Overlay,
+        val reader: Pair<ArticleContent, String>?,
+        val video: VideoPlaybackState?,
+    )
+
+    init {
+        viewModelScope.launch {
+            val saved = tabDao.getAll()
+            val mode = userPreferences.migrateLegacyBlankHomeIfNeeded(saved.map { it.url })
+            val custom = userPreferences.customHomeUrl.first()
+            val homeUrl = HomePageModes.resolveUrl(mode, custom)
+            if (saved.isNotEmpty()) {
+                val restored = saved.map { row ->
+                    BrowserTab(id = row.id, url = row.url, title = row.title)
+                }
+                val tabs = if (restored.size == 1) {
+                    val only = restored.first()
+                    if (only.url.isPlaceholderHome()) {
+                        listOf(only.copy(url = homeUrl, title = ""))
+                    } else {
+                        restored
+                    }
+                } else {
+                    restored
+                }
+                tabsFlow.value = tabs
+                activeId.value = tabs.first().id
+                omnibox.value = tabs.first().url
+                if (tabs != restored) persistTabs()
+            } else {
+                val first = BrowserTab(url = homeUrl)
+                tabsFlow.value = listOf(first)
+                activeId.value = first.id
+                omnibox.value = first.url
+                persistTabs()
+            }
+        }
+    }
+
+    fun onOmniboxChange(text: String) {
+        omnibox.value = text
+    }
+
+    private fun requestOmniboxDismissFocus() {
+        omniboxDismissFocusNonce.update { it + 1L }
+    }
+
+    fun navigateFromOmnibox() {
+        val raw = omnibox.value.trim()
+        if (raw.isEmpty()) return
+        requestOmniboxDismissFocus()
+        val prefs = uiState.value
+        val url = normalizeUrl(raw, prefs.searchEngineId, prefs.customSearchTemplate)
+        omnibox.value = url
+        updateActiveTab {
+            it.copy(
+                url = url,
+                isLoading = true,
+                detectedVideos = emptyList(),
+                currentVideoUrl = null,
+            )
+        }
+        persistTabs()
+        viewModelScope.launch {
+            historyDao.insert(HistoryEntity(url = url, title = url, visitedAt = System.currentTimeMillis()))
+        }
+    }
+
+    fun updateTab(tabId: String, transform: (BrowserTab) -> BrowserTab) {
+        tabsFlow.update { list -> list.map { if (it.id == tabId) transform(it) else it } }
+        persistTabs()
+    }
+
+    fun reflectOmniboxFromPage(tabId: String, url: String) {
+        if (tabId != activeId.value) return
+        omnibox.value = url.normalizeTabPageUrl().omniboxDisplayUrl()
+    }
+
+    private fun updateActiveTab(transform: (BrowserTab) -> BrowserTab) {
+        updateTab(activeId.value, transform)
+    }
+
+    fun setActiveTab(id: String) {
+        captureActiveTabSnapshot()
+        activeId.value = id
+        tabsFlow.value.find { it.id == id }?.let { omnibox.value = it.url.omniboxDisplayUrl() }
+        overlay.value = Overlay.None
+    }
+
+    fun newTab() {
+        val homeUrl = configuredHomeUrl()
+        val tab = BrowserTab(url = homeUrl)
+        tabsFlow.update { it + tab }
+        activeId.value = tab.id
+        omnibox.value = homeUrl.omniboxDisplayUrl()
+        overlay.value = Overlay.None
+        persistTabs()
+    }
+
+    private fun configuredHomeUrl(): String {
+        val prefs = uiState.value
+        return HomePageModes.resolveUrl(prefs.homePageMode, prefs.customHomeUrl)
+    }
+
+    fun closeTab(id: String) {
+        if (tabsFlow.value.size <= 1) return
+        if (activeId.value == id) {
+            captureActiveTabSnapshot()
+        }
+        TabSnapshotStore.remove(id)
+        val idx = tabsFlow.value.indexOfFirst { it.id == id }
+        tabsFlow.update { it.filter { t -> t.id != id } }
+        if (activeId.value == id) {
+            val next = tabsFlow.value.getOrNull(idx.coerceAtMost(tabsFlow.value.lastIndex))
+                ?: tabsFlow.value.first()
+            activeId.value = next.id
+            omnibox.value = next.url
+        }
+        viewModelScope.launch { tabDao.delete(id) }
+        persistTabs()
+    }
+
+    fun showTabSwitcher() {
+        captureActiveTabSnapshot()
+        overlay.value = Overlay.Tabs
+    }
+
+    fun toggleTabOverview() {
+        if (overlay.value != Overlay.Tabs) {
+            captureActiveTabSnapshot()
+        }
+        overlay.value = if (overlay.value == Overlay.Tabs) Overlay.None else Overlay.Tabs
+    }
+
+    fun captureActiveTabSnapshot() {
+        val tabId = activeId.value
+        if (tabId.isBlank()) return
+        val webView = WebNavigationHolder.getWebView(tabId)
+        TabSnapshotCapture.captureFromWebView(webView, tabId)
+    }
+
+    fun captureTabSnapshot(tabId: String) {
+        TabSnapshotCapture.captureFromWebView(WebNavigationHolder.getWebView(tabId), tabId)
+    }
+
+    fun closeAllTabs() {
+        tabsFlow.value.forEach { TabSnapshotStore.remove(it.id) }
+        val homeUrl = configuredHomeUrl()
+        val tab = BrowserTab(url = homeUrl)
+        tabsFlow.value = listOf(tab)
+        activeId.value = tab.id
+        omnibox.value = homeUrl.omniboxDisplayUrl()
+        overlay.value = Overlay.None
+        viewModelScope.launch {
+            tabDao.deleteAll()
+        }
+        persistTabs()
+    }
+
+    fun showBookmarks() { overlay.value = Overlay.Bookmarks }
+    fun showHistory() { overlay.value = Overlay.History }
+    fun showBrowserMenu() {
+        requestOmniboxDismissFocus()
+        overlay.value = Overlay.Menu
+    }
+
+    fun showSettings() {
+        requestOmniboxDismissFocus()
+        overlay.value = Overlay.Settings
+    }
+    fun showDownloads(highlightVideoUrl: String? = null) {
+        downloadsHighlightClearJob?.cancel()
+        val url = highlightVideoUrl?.takeIf { it.isNotBlank() }
+        if (url == null) {
+            downloadsHighlightVideoUrl.value = null
+        } else {
+            downloadsHighlightVideoUrl.value = url
+            downloadsHighlightClearJob = viewModelScope.launch {
+                delay(1_000)
+                if (downloadsHighlightVideoUrl.value == url) {
+                    downloadsHighlightVideoUrl.value = null
+                }
+            }
+        }
+        // 直接从视频列表等浮层切到下载页，避免 BottomSheet 与全屏页叠层导致异常
+        overlay.value = Overlay.Downloads
+        requestOmniboxDismissFocus()
+    }
+
+    fun showVideoPicker() { overlay.value = Overlay.Videos }
+    fun dismissOverlay(clearDownloadHighlight: Boolean = true) {
+        overlay.value = Overlay.None
+        if (clearDownloadHighlight) {
+            downloadsHighlightClearJob?.cancel()
+            downloadsHighlightVideoUrl.value = null
+        }
+    }
+
+    val downloadItems = downloadHelper.observeDownloadItems()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /** 下载列表：用内置播放器播放已完成的本地文件。 */
+    fun playLocalDownload(item: DownloadListItem) {
+        if (!item.canOpenFile) {
+            notifyBrief("文件尚未就绪")
+            return
+        }
+        val uri = DownloadFileActions.localPlaybackUri(appContext, item.filePath, item.fileName)
+        if (uri == null) {
+            notifyBrief("本地文件不存在")
+            return
+        }
+        video.value = VideoPlaybackState(
+            currentUrl = uri,
+            referer = null,
+            playlist = listOf(DetectedVideo(uri)),
+        )
+    }
+
+    fun openDownloadFolder(item: DownloadListItem) {
+        if (!downloadHelper.openDownloadFolder(item)) {
+            notifyBrief("无法打开文件管理，请查看 Download/vivi")
+        }
+    }
+
+    fun openViviDownloadFolder() {
+        if (!downloadHelper.openViviDownloadFolder()) {
+            notifyBrief("无法打开文件管理，请查看 Download/vivi")
+        }
+    }
+
+    fun deleteDownloads(ids: Set<Long>) {
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            val count = downloadHelper.deleteDownloads(ids.toList())
+            notifyBrief(if (count > 0) "已删除 $count 项" else "删除失败")
+        }
+    }
+
+    fun setChromeVisible(visible: Boolean) {
+        chromeVisible.value = visible
+    }
+
+    /** 网页纵向滚动：手指上滑（内容下移）隐藏底栏；下滑显示底栏。 */
+    fun onWebContentScroll(deltaY: Int) {
+        when {
+            deltaY > 12 -> chromeVisible.value = false
+            deltaY < -12 -> chromeVisible.value = true
+        }
+    }
+
+    fun toggleChrome() {
+        chromeVisible.update { !it }
+    }
+
+    fun navigateBack() {
+        WebNavigationHolder.goBack(activeId.value)
+    }
+
+    fun navigateForward() {
+        WebNavigationHolder.goForward(activeId.value)
+    }
+
+    fun openReader(article: ArticleContent, sourceUrl: String) {
+        reader.value = article to sourceUrl
+    }
+
+    fun closeReader() {
+        reader.value = null
+    }
+
+    fun onVideoCandidate(tabId: String, url: String, posterUrl: String? = null) {
+        if (url.isBlank()) return
+        val precheckEnabled = uiState.value.videoPrecheckEnabled
+        val key = VideoUrlKeys.dedupeKey(url)
+        val referer = tabsFlow.value.find { it.id == tabId }?.url
+        tabsFlow.update { tabs ->
+            tabs.map { tab ->
+                if (tab.id != tabId) return@map tab
+                val existingIdx = tab.detectedVideos.indexOfFirst { VideoUrlKeys.dedupeKey(it.url) == key }
+                if (existingIdx >= 0) {
+                    val existing = tab.detectedVideos[existingIdx]
+                    if (!posterUrl.isNullOrBlank() && existing.posterUrl.isNullOrBlank()) {
+                        val updated = tab.detectedVideos.toMutableList()
+                        updated[existingIdx] = existing.copy(posterUrl = posterUrl)
+                        return@map tab.copy(detectedVideos = updated)
+                    }
+                    return@map tab
+                }
+                val status = if (precheckEnabled) VideoPrecheckStatus.CHECKING else VideoPrecheckStatus.SKIPPED
+                val entry = DetectedVideo(url = url, posterUrl = posterUrl, precheckStatus = status)
+                val list = tab.detectedVideos + entry
+                val selected = tab.currentVideoUrl
+                    ?: if (status == VideoPrecheckStatus.SKIPPED) url else tab.currentVideoUrl
+                tab.copy(
+                    detectedVideos = list,
+                    currentVideoUrl = selected ?: if (status == VideoPrecheckStatus.SKIPPED) url else null,
+                )
+            }
+        }
+        if (!precheckEnabled) {
+            schedulePlaybackPrefetch(referer, url)
+        }
+        if (precheckEnabled) {
+            viewModelScope.launch {
+                val playable = withContext(Dispatchers.IO) {
+                    VideoPrechecker.isPlayable(url, referer)
+                }
+                finishVideoPrecheck(tabId, url, playable)
+            }
+        }
+    }
+
+    private fun schedulePlaybackPrefetch(referer: String?, videoUrl: String) {
+        if (!uiState.value.videoPlaybackCacheEnabled) return
+        val cookie = WebViewCookies.playbackCookieHeader(referer, videoUrl)
+        VideoPlaybackCache.schedulePrefetch(
+            context = appContext,
+            url = videoUrl,
+            referer = referer,
+            cookieHeader = cookie,
+            cacheEnabled = true,
+        )
+    }
+
+    private fun finishVideoPrecheck(tabId: String, url: String, playable: Boolean) {
+        tabsFlow.update { tabs ->
+            tabs.map { tab ->
+                if (tab.id != tabId) return@map tab
+                val urlKey = VideoUrlKeys.dedupeKey(url)
+                val updated = tab.detectedVideos.map { video ->
+                    if (VideoUrlKeys.dedupeKey(video.url) != urlKey) return@map video
+                    video.copy(
+                        precheckStatus = if (playable) {
+                            VideoPrecheckStatus.PLAYABLE
+                        } else {
+                            VideoPrecheckStatus.REJECTED
+                        },
+                    )
+                }.filter { it.precheckStatus != VideoPrecheckStatus.REJECTED }
+                val playableList = updated.filter { it.isListedForPlayback }
+                val current = when {
+                    VideoUrlKeys.dedupeKey(tab.currentVideoUrl.orEmpty()) == urlKey && !playable ->
+                        playableList.lastOrNull()?.url
+                    tab.currentVideoUrl != null -> tab.currentVideoUrl
+                    playable -> url
+                    else -> playableList.lastOrNull()?.url
+                }
+                tab.copy(detectedVideos = updated, currentVideoUrl = current)
+            }
+        }
+        if (playable) {
+            val referer = tabsFlow.value.find { it.id == tabId }?.url
+            schedulePlaybackPrefetch(referer, url)
+        }
+    }
+
+    fun selectVideo(url: String) {
+        updateActiveTab { it.copy(currentVideoUrl = url) }
+    }
+
+    fun playCurrentVideo() {
+        val tab = uiState.value.activeTab ?: return
+        val url = tab.currentVideoUrl ?: tab.playableVideos().lastOrNull()?.url ?: return
+        openVideoPlayback(url, tab.url)
+    }
+
+    fun playNativeVideo(url: String, pageUrl: String) {
+        openVideoPlayback(url, pageUrl)
+    }
+
+    private fun openVideoPlayback(url: String, referer: String?) {
+        val tab = tabsFlow.value.find { it.id == activeId.value } ?: return
+        val playlist = tab.playableVideos().ifEmpty { listOf(DetectedVideo(url)) }
+        updateActiveTab { it.copy(currentVideoUrl = url) }
+        video.value = VideoPlaybackState(currentUrl = url, referer = referer, playlist = playlist)
+        overlay.value = Overlay.None
+    }
+
+    fun selectVideoInPlayer(url: String) {
+        if (url.isBlank()) return
+        val key = VideoUrlKeys.dedupeKey(url)
+        video.update { state ->
+            if (state == null) return@update null
+            if (VideoUrlKeys.dedupeKey(state.currentUrl) == key) {
+                if (state.currentUrl == url) state else state.copy(currentUrl = url)
+            } else {
+                state.copy(currentUrl = url)
+            }
+        }
+        updateActiveTab { tab ->
+            val current = tab.currentVideoUrl
+            if (current != null && VideoUrlKeys.dedupeKey(current) == key && current == url) {
+                tab
+            } else {
+                tab.copy(currentVideoUrl = url)
+            }
+        }
+    }
+
+    fun playPreviousVideo() {
+        playAdjacentVideo(-1)
+    }
+
+    fun playNextVideo() {
+        playAdjacentVideo(1)
+    }
+
+    private fun playAdjacentVideo(delta: Int) {
+        val state = video.value ?: return
+        val idx = state.playlist.indexOfFirst { it.url == state.currentUrl }
+            .takeIf { it >= 0 }
+            ?: state.playlist.indexOfFirst {
+                VideoUrlKeys.dedupeKey(it.url) == VideoUrlKeys.dedupeKey(state.currentUrl)
+            }
+        if (idx < 0) return
+        val next = idx + delta
+        if (next !in state.playlist.indices) return
+        selectVideoInPlayer(state.playlist[next].url)
+    }
+
+    fun dismissVideo() {
+        video.value = null
+    }
+
+    fun addBookmark() {
+        val tab = uiState.value.activeTab ?: return
+        if (tab.url.isBlank() || tab.url.isViviWelcomeUrl()) {
+            notifyBrief("当前页面无法添加书签")
+            return
+        }
+        viewModelScope.launch {
+            bookmarkDao.insert(BookmarkEntity(url = tab.url, title = tab.title.ifBlank { tab.url }))
+            notifyBrief("已添加书签")
+        }
+    }
+
+    fun toggleAdblock(enabled: Boolean) {
+        viewModelScope.launch { userPreferences.setAdblockEnabled(enabled) }
+    }
+
+    fun setDarkInject(enabled: Boolean) {
+        viewModelScope.launch { userPreferences.setDarkInject(enabled) }
+    }
+
+    fun setReaderFontSp(sp: Float) {
+        viewModelScope.launch { userPreferences.setReaderFontSp(sp) }
+    }
+
+    fun setSearchEngineId(id: String) {
+        viewModelScope.launch { userPreferences.setSearchEngineId(id) }
+    }
+
+    fun setCustomSearchTemplate(template: String) {
+        viewModelScope.launch { userPreferences.setCustomSearchTemplate(template) }
+    }
+
+    fun setVideoPrecheckEnabled(enabled: Boolean) {
+        viewModelScope.launch { userPreferences.setVideoPrecheckEnabled(enabled) }
+    }
+
+    fun setVideoPlaybackCacheEnabled(enabled: Boolean) {
+        viewModelScope.launch { userPreferences.setVideoPlaybackCacheEnabled(enabled) }
+    }
+
+    fun clearVideoPlaybackCache() {
+        viewModelScope.launch(Dispatchers.IO) {
+            com.vivi.browser.player.VideoPlaybackCache.clearCache(appContext)
+            notifyBrief("已清除在线播放缓存")
+        }
+    }
+
+    fun onVideoFabLongPress() {
+        videoBarDismissDialog.value = true
+    }
+
+    fun dismissVideoBarDismissDialog() {
+        videoBarDismissDialog.value = false
+    }
+
+    fun dismissVideoResourceBarForPage() {
+        videoBarDismissDialog.value = false
+        updateActiveTab { it.copy(videoBarDismissed = true) }
+    }
+
+    fun permanentlyHideVideoResourceBar() {
+        videoBarDismissDialog.value = false
+        updateActiveTab { it.copy(videoBarDismissed = true) }
+        viewModelScope.launch {
+            userPreferences.setHideVideoResourceBar(true)
+            notifyBrief("已永久关闭视频悬浮按钮，可在设置中重新开启")
+        }
+    }
+
+    fun setHideVideoResourceBar(hide: Boolean) {
+        viewModelScope.launch {
+            userPreferences.setHideVideoResourceBar(hide)
+            if (!hide) {
+                updateActiveTab { it.copy(videoBarDismissed = false) }
+            }
+        }
+    }
+
+    fun requestVideoDownload(url: String, referer: String? = uiState.value.videoReferer) {
+        if (url.isBlank()) return
+        if (VideoUrls.needsMp4ConversionPrompt(url)) {
+            videoDownloadPrompt.value = VideoDownloadPrompt(url, referer)
+        } else {
+            startVideoDownload(url, referer, convertToMp4 = false)
+        }
+    }
+
+    fun dismissVideoDownloadPrompt() {
+        videoDownloadPrompt.value = null
+    }
+
+    fun confirmVideoDownloadAsMp4() {
+        val prompt = videoDownloadPrompt.value ?: return
+        videoDownloadPrompt.value = null
+        startVideoDownload(prompt.url, prompt.referer, convertToMp4 = true)
+    }
+
+    fun declineVideoDownloadMp4Conversion() {
+        val prompt = videoDownloadPrompt.value ?: return
+        videoDownloadPrompt.value = null
+        startVideoDownload(prompt.url, prompt.referer, convertToMp4 = false)
+    }
+
+    private fun startVideoDownload(url: String, referer: String?, convertToMp4: Boolean) {
+        downloadHelper.downloadVideo(
+            url = url,
+            referer = referer,
+            userAgent = null,
+            convertToMp4 = convertToMp4,
+        ) { success, message ->
+            if (success) {
+                onDownloadEnqueued(message)
+            } else {
+                notifyBrief(message)
+            }
+        }
+    }
+
+    fun setHomePageMode(mode: String) {
+        viewModelScope.launch {
+            userPreferences.setHomePageMode(mode)
+            applyHomeToSinglePlaceholderTab()
+        }
+    }
+
+    private suspend fun applyHomeToSinglePlaceholderTab() {
+        val mode = userPreferences.homePageMode.first()
+        val custom = userPreferences.customHomeUrl.first()
+        val homeUrl = HomePageModes.resolveUrl(mode, custom)
+        if (tabsFlow.value.size != 1) return
+        val tab = tabsFlow.value.first()
+        if (!tab.url.isPlaceholderHome()) return
+        tabsFlow.value = listOf(tab.copy(url = homeUrl, title = ""))
+        if (tab.id == activeId.value) omnibox.value = homeUrl.omniboxDisplayUrl()
+        persistTabs()
+    }
+
+    fun setCustomHomeUrl(url: String) {
+        viewModelScope.launch { userPreferences.setCustomHomeUrl(url) }
+    }
+
+    fun commitCustomHomeUrl(url: String) {
+        viewModelScope.launch {
+            userPreferences.setCustomHomeUrl(url.trim())
+            applyHomeToSinglePlaceholderTab()
+        }
+    }
+
+    fun commitCustomSearchTemplate(template: String) {
+        viewModelScope.launch { userPreferences.setCustomSearchTemplate(template.trim()) }
+    }
+
+    fun openConfiguredHome() {
+        requestOmniboxDismissFocus()
+        val prefs = uiState.value
+        val url = HomePageModes.resolveUrl(prefs.homePageMode, prefs.customHomeUrl)
+        updateActiveTab {
+            it.copy(
+                url = url,
+                title = "",
+                isLoading = true,
+                detectedVideos = emptyList(),
+                currentVideoUrl = null,
+                videoBarDismissed = false,
+            )
+        }
+        omnibox.value = url.omniboxDisplayUrl()
+        persistTabs()
+    }
+
+    val bookmarks = bookmarkDao.observeAll()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val history = historyDao.observeRecent()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    fun openUrl(url: String) {
+        omnibox.value = url
+        navigateFromOmnibox()
+        overlay.value = Overlay.None
+    }
+
+    fun openWelcomeHome() {
+        openConfiguredHome()
+    }
+
+    fun reloadActiveTab() {
+        val url = uiState.value.activeTab?.url ?: BrowserTab.BLANK_TAB
+        updateActiveTab {
+            it.copy(url = url, isLoading = true, detectedVideos = emptyList(), currentVideoUrl = null)
+        }
+        persistTabs()
+    }
+
+    private fun persistTabs() {
+        viewModelScope.launch {
+            val entities = tabsFlow.value.mapIndexed { index, tab ->
+                TabEntity(id = tab.id, position = index, url = tab.url, title = tab.title)
+            }
+            tabDao.upsertAll(entities)
+        }
+    }
+
+    private fun normalizeUrl(input: String, engineId: String, customTemplate: String): String {
+        val trimmed = input.trim()
+        if (trimmed.startsWith("vivi://")) return trimmed
+        if (trimmed.contains(".") && !trimmed.contains(" ")) {
+            if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) return trimmed
+            return "https://$trimmed"
+        }
+        return SearchEngines.resolve(engineId, customTemplate).searchUrlFor(trimmed)
+    }
+}

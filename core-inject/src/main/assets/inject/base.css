@@ -1,0 +1,17 @@
+:root {
+  --vivi-font-scale: 1;
+  --vivi-max-width: 42rem;
+  --vivi-bg: #f7f6f4;
+  --vivi-fg: #1a1a1a;
+}
+html.vivi-inject {
+  font-size: calc(16px * var(--vivi-font-scale)) !important;
+}
+html.vivi-dark-inject {
+  filter: invert(1) hue-rotate(180deg);
+}
+html.vivi-dark-inject img,
+html.vivi-dark-inject video,
+html.vivi-dark-inject picture {
+  filter: invert(1) hue-rotate(180deg);
+}

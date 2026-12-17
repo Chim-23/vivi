@@ -1,0 +1,7 @@
+{
+  "id": "generic_news",
+  "match": ["*"],
+  "priority": 1,
+  "hide": [".open-app-banner", "[class*='app-download']"],
+  "css": "article, main { line-height: 1.75 !important; }"
+}

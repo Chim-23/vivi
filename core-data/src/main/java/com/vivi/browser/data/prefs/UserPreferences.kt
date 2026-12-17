@@ -1,0 +1,168 @@
+package com.vivi.browser.data.prefs
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+
+private val Context.dataStore: DataStore<Preferences> by preferencesDataStore("vivi_prefs")
+
+class UserPreferences(private val context: Context) {
+
+    companion object {
+        /** 未拖动过时为右侧垂直居中；≥0 为自底向上的偏移 dp */
+        const val VIDEO_FAB_OFFSET_BOTTOM_UNSET = -1f
+    }
+
+    private object Keys {
+        val adblockEnabled = booleanPreferencesKey("adblock_enabled")
+        val fontScale = floatPreferencesKey("font_scale")
+        val readerFontSp = floatPreferencesKey("reader_font_sp")
+        val darkInject = booleanPreferencesKey("dark_inject")
+        val searchEngineId = stringPreferencesKey("search_engine_id")
+        val customSearchTemplate = stringPreferencesKey("custom_search_template")
+        val videoPrecheckEnabled = booleanPreferencesKey("video_precheck_enabled")
+        val videoPlaybackCacheEnabled = booleanPreferencesKey("video_playback_cache_enabled")
+        /** blank | welcome | custom */
+        val homePageMode = stringPreferencesKey("home_page_mode")
+        val customHomeUrl = stringPreferencesKey("custom_home_url")
+        val hideVideoResourceBar = booleanPreferencesKey("hide_video_resource_bar")
+        val externalUriBlockRules = stringSetPreferencesKey("external_uri_block_rules")
+        val videoFabOffsetEnd = floatPreferencesKey("video_fab_offset_end_dp")
+        val videoFabOffsetBottom = floatPreferencesKey("video_fab_offset_bottom_dp")
+        val legacyBlankHomeMigrated = booleanPreferencesKey("legacy_blank_home_migrated_v1")
+    }
+
+    val adblockEnabled: Flow<Boolean> = context.dataStore.data.map { it[Keys.adblockEnabled] ?: true }
+    val fontScale: Flow<Float> = context.dataStore.data.map { it[Keys.fontScale] ?: 1f }
+    val readerFontSp: Flow<Float> = context.dataStore.data.map { it[Keys.readerFontSp] ?: 18f }
+    val darkInject: Flow<Boolean> = context.dataStore.data.map { it[Keys.darkInject] ?: false }
+    val searchEngineId: Flow<String> = context.dataStore.data.map {
+        when (val id = it[Keys.searchEngineId] ?: "baidu") {
+            "duckduckgo" -> "baidu"
+            else -> id
+        }
+    }
+    val customSearchTemplate: Flow<String> = context.dataStore.data.map {
+        it[Keys.customSearchTemplate] ?: "https://www.baidu.com/s?wd=%s"
+    }
+    val videoPrecheckEnabled: Flow<Boolean> = context.dataStore.data.map {
+        it[Keys.videoPrecheckEnabled] ?: true
+    }
+    val videoPlaybackCacheEnabled: Flow<Boolean> = context.dataStore.data.map {
+        it[Keys.videoPlaybackCacheEnabled] ?: true
+    }
+    val homePageMode: Flow<String> = context.dataStore.data.map {
+        it[Keys.homePageMode] ?: "welcome"
+    }
+    val customHomeUrl: Flow<String> = context.dataStore.data.map {
+        it[Keys.customHomeUrl] ?: ""
+    }
+    val hideVideoResourceBar: Flow<Boolean> = context.dataStore.data.map {
+        it[Keys.hideVideoResourceBar] ?: false
+    }
+    val externalUriBlockRules: Flow<Set<String>> = context.dataStore.data.map {
+        it[Keys.externalUriBlockRules] ?: emptySet()
+    }
+    val videoFabOffsetEnd: Flow<Float> = context.dataStore.data.map {
+        it[Keys.videoFabOffsetEnd] ?: 0f
+    }
+    val videoFabOffsetBottom: Flow<Float> = context.dataStore.data.map {
+        it[Keys.videoFabOffsetBottom] ?: VIDEO_FAB_OFFSET_BOTTOM_UNSET
+    }
+
+    suspend fun setAdblockEnabled(value: Boolean) {
+        context.dataStore.edit { it[Keys.adblockEnabled] = value }
+    }
+
+    suspend fun setFontScale(value: Float) {
+        context.dataStore.edit { it[Keys.fontScale] = value }
+    }
+
+    suspend fun setReaderFontSp(value: Float) {
+        context.dataStore.edit { it[Keys.readerFontSp] = value.coerceIn(16f, 24f) }
+    }
+
+    suspend fun setDarkInject(value: Boolean) {
+        context.dataStore.edit { it[Keys.darkInject] = value }
+    }
+
+    suspend fun setSearchEngineId(value: String) {
+        context.dataStore.edit { it[Keys.searchEngineId] = value }
+    }
+
+    suspend fun setCustomSearchTemplate(value: String) {
+        context.dataStore.edit { it[Keys.customSearchTemplate] = value }
+    }
+
+    suspend fun setVideoPrecheckEnabled(value: Boolean) {
+        context.dataStore.edit { it[Keys.videoPrecheckEnabled] = value }
+    }
+
+    suspend fun setVideoPlaybackCacheEnabled(value: Boolean) {
+        context.dataStore.edit { it[Keys.videoPlaybackCacheEnabled] = value }
+    }
+
+    suspend fun setHomePageMode(value: String) {
+        context.dataStore.edit { it[Keys.homePageMode] = value }
+    }
+
+    /**
+     * 旧版曾把空白当作默认首页写入偏好；覆盖安装后若仍是唯一占位标签，改回欢迎页一次。
+     */
+    suspend fun migrateLegacyBlankHomeIfNeeded(savedTabUrls: List<String>): String {
+        var result = homePageMode.first()
+        val done = context.dataStore.data.map { it[Keys.legacyBlankHomeMigrated] ?: false }.first()
+        if (done || result != "blank") return result
+        val onlyPlaceholders = savedTabUrls.isEmpty() ||
+            savedTabUrls.all { it.isBlank() || it == "about:blank" || it == "vivi://welcome" || it.contains("vivi.local") }
+        if (!onlyPlaceholders) {
+            context.dataStore.edit { it[Keys.legacyBlankHomeMigrated] = true }
+            return result
+        }
+        context.dataStore.edit {
+            it[Keys.homePageMode] = "welcome"
+            it[Keys.legacyBlankHomeMigrated] = true
+        }
+        result = "welcome"
+        return result
+    }
+
+    suspend fun setCustomHomeUrl(value: String) {
+        context.dataStore.edit { it[Keys.customHomeUrl] = value }
+    }
+
+    suspend fun setHideVideoResourceBar(value: Boolean) {
+        context.dataStore.edit { it[Keys.hideVideoResourceBar] = value }
+    }
+
+    suspend fun addExternalUriBlockRule(rule: String) {
+        if (rule.isBlank()) return
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.externalUriBlockRules] ?: emptySet()
+            prefs[Keys.externalUriBlockRules] = current + rule
+        }
+    }
+
+    suspend fun removeExternalUriBlockRule(rule: String) {
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.externalUriBlockRules] ?: emptySet()
+            prefs[Keys.externalUriBlockRules] = current - rule
+        }
+    }
+
+    suspend fun setVideoFabOffset(endDp: Float, bottomDp: Float) {
+        context.dataStore.edit {
+            it[Keys.videoFabOffsetEnd] = endDp.coerceIn(0f, 280f)
+            it[Keys.videoFabOffsetBottom] = bottomDp.coerceIn(0f, 480f)
+        }
+    }
+}

@@ -1,0 +1,7 @@
+{
+  "id": "example",
+  "match": ["example.com"],
+  "priority": 10,
+  "hide": [],
+  "css": "body { max-width: var(--vivi-max-width); margin: 0 auto; padding: 1rem; }"
+}

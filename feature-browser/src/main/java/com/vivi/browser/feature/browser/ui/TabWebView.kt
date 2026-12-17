@@ -1,0 +1,228 @@
+package com.vivi.browser.feature.browser.ui
+
+import android.view.ViewGroup
+import android.webkit.DownloadListener
+import android.webkit.WebView
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.viewinterop.AndroidView
+import com.vivi.browser.adblock.AdblockEngine
+import com.vivi.browser.design.ViviSpacing
+import com.vivi.browser.download.DownloadHelper
+import com.vivi.browser.feature.browser.BrowserViewModel
+import com.vivi.browser.inject.InjectPipeline
+import com.vivi.browser.reader.ArticleContent
+import com.vivi.browser.reader.ArticleExtractor
+import com.vivi.browser.rules.SiteRuleEngine
+import com.vivi.browser.web.BrowserTab
+import com.vivi.browser.web.ViviWebChromeClient
+import com.vivi.browser.web.ViviWebViewClient
+import com.vivi.browser.web.WebNavigationHolder
+import com.vivi.browser.web.attachVideoBridge
+import com.vivi.browser.web.configureForBrowsing
+import com.vivi.browser.web.isDisplayingTabUrl
+import com.vivi.browser.web.isViviWelcomeUrl
+import com.vivi.browser.web.loadBrowserUrl
+import com.vivi.browser.web.normalizeTabPageUrl
+
+@Composable
+fun TabWebView(
+    tab: BrowserTab,
+    adblock: AdblockEngine,
+    inject: InjectPipeline,
+    rules: SiteRuleEngine,
+    downloadHelper: DownloadHelper,
+    adblockEnabled: Boolean,
+    viewModel: BrowserViewModel,
+    modifier: Modifier = Modifier,
+) {
+    var loadError by remember(tab.id) { mutableStateOf<String?>(null) }
+    var lastLoaded by remember(tab.id) { mutableStateOf<String?>(null) }
+
+    Box(modifier = modifier) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { ctx ->
+                WebView(ctx).apply {
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                    )
+                    configureForBrowsing()
+                    attachVideoBridge { url, poster -> viewModel.onVideoCandidate(tab.id, url, poster) }
+                    webChromeClient = ViviWebChromeClient(
+                        onProgressChanged = { p ->
+                            viewModel.updateTab(tab.id) {
+                                it.copy(loadProgress = p, isLoading = p < 100)
+                            }
+                        },
+                        onTitle = { title ->
+                            viewModel.updateTab(tab.id) { it.copy(title = title.orEmpty()) }
+                        },
+                    )
+                    val contentClient = ViviWebViewClient(
+                        adblock = adblock,
+                        inject = inject,
+                        rules = rules,
+                        adblockEnabled = { adblockEnabled },
+                        onPageStarted = {
+                            loadError = null
+                            viewModel.updateTab(tab.id) {
+                                it.copy(
+                                    isLoading = true,
+                                    detectedVideos = emptyList(),
+                                    currentVideoUrl = null,
+                                    videoBarDismissed = false,
+                                )
+                            }
+                        },
+                        onPageFinished = { url, title ->
+                            val pageUrl = url.orEmpty().normalizeTabPageUrl()
+                            viewModel.updateTab(tab.id) {
+                                // 初始 about:blank 回调晚到时会盖掉已恢复的欢迎页 URL
+                                if (pageUrl.isBlank() && it.url.isViviWelcomeUrl()) {
+                                    return@updateTab it.copy(
+                                        title = title.orEmpty(),
+                                        isLoading = false,
+                                        canGoBack = canGoBack(),
+                                        canGoForward = canGoForward(),
+                                    )
+                                }
+                                it.copy(
+                                    url = pageUrl,
+                                    title = title.orEmpty(),
+                                    isLoading = false,
+                                    canGoBack = canGoBack(),
+                                    canGoForward = canGoForward(),
+                                )
+                            }
+                            viewModel.reflectOmniboxFromPage(tab.id, pageUrl)
+                            this@apply.post {
+                                viewModel.captureTabSnapshot(tab.id)
+                            }
+                        },
+                        onMainFrameError = { _, desc ->
+                            loadError = desc
+                        },
+                        onVideoCandidate = { viewModel.onVideoCandidate(tab.id, it) },
+                        onExternalUriRequest = viewModel::requestExternalUri,
+                    )
+                    webViewClient = contentClient
+                    setDownloadListener(
+                        DownloadListener { url, _, _, _, _ ->
+                            downloadHelper.enqueue(url, settings.userAgentString, null)
+                            viewModel.onDownloadEnqueued()
+                        },
+                    )
+                    setOnScrollChangeListener { _, _, _, _, oldScrollY ->
+                        val dy = scrollY - oldScrollY
+                        if (dy != 0) {
+                            viewModel.onWebContentScroll(dy)
+                        }
+                    }
+                    ReaderWebViewHolder.register(tab.id, this)
+                    WebNavigationHolder.register(tab.id, this)
+                    loadBrowserUrl(tab.url)
+                    lastLoaded = tab.url
+                }
+            },
+            update = { webView ->
+                ReaderWebViewHolder.register(tab.id, webView)
+                WebNavigationHolder.register(tab.id, webView)
+                val target = tab.url
+                if (lastLoaded != target) {
+                    lastLoaded = target
+                    if (!webView.isDisplayingTabUrl(target)) {
+                        loadError = null
+                        webView.loadBrowserUrl(target)
+                    }
+                }
+            },
+            onRelease = { webView ->
+                // 仅在选择其它标签（key 变化）或移除标签时触发；全屏设置/下载等叠层不会卸载 WebView。
+                webView.apply {
+                    stopLoading()
+                    destroy()
+                }
+                ReaderWebViewHolder.unregister(tab.id)
+                WebNavigationHolder.unregister(tab.id)
+            },
+        )
+
+        loadError?.let { err ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(ViviSpacing.lg),
+                contentAlignment = Alignment.Center,
+            ) {
+                androidx.compose.foundation.layout.Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("页面无法打开", style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        err,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = ViviSpacing.md),
+                    )
+                    TextButton(onClick = {
+                        loadError = null
+                        viewModel.reloadActiveTab()
+                    }) {
+                        Text("重试")
+                    }
+                    TextButton(onClick = { viewModel.openWelcomeHome() }) {
+                        Text("返回欢迎页")
+                    }
+                }
+            }
+        }
+    }
+}
+
+object ReaderWebViewHolder {
+    private val map = mutableMapOf<String, WebView>()
+
+    fun register(tabId: String, webView: WebView) {
+        map[tabId] = webView
+    }
+
+    fun unregister(tabId: String) {
+        map.remove(tabId)
+    }
+
+    fun extract(tabId: String, onResult: (ArticleContent?) -> Unit) {
+        val wv = map[tabId] ?: return onResult(null)
+        if (wv.url?.isViviWelcomeUrl() == true) return onResult(null)
+        val pageUrl = wv.url.orEmpty()
+        wv.evaluateJavascript(ArticleExtractor.EXTRACT_JS) { json ->
+            val cleaned = json?.trim()?.removeSurrounding("\"")?.replace("\\\"", "\"") ?: ""
+            val fromJson = ArticleExtractor.fromJson(cleaned)
+            if (fromJson != null) {
+                onResult(fromJson)
+            } else {
+                wv.evaluateJavascript("document.documentElement.outerHTML") { html ->
+                    val h = html?.decodeJsString() ?: ""
+                    onResult(ArticleExtractor.fromHtml(h, wv.title ?: pageUrl))
+                }
+            }
+        }
+    }
+}
+
+private fun String.decodeJsString(): String = trim()
+    .removeSurrounding("\"")
+    .replace("\\n", "\n")
+    .replace("\\\"", "\"")
+    .replace("\\u003C", "<")
+    .replace("\\u003E", ">")

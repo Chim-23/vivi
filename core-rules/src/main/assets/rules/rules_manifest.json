@@ -1,0 +1,4 @@
+{
+  "version": 1,
+  "rules": ["example.json", "generic_news.json"]
+}
