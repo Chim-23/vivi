@@ -518,12 +518,10 @@ class BrowserViewModel @Inject constructor(
         val prefs = uiState.value
         val url = normalizeUrl(raw, prefs.searchEngineId, prefs.customSearchTemplate)
         omnibox.value = url
-        updateActiveTab {
+        requestWebViewLoad(url) {
             it.copy(
-                url = url,
-                isLoading = true,
-                detectedVideos = emptyList(),
-                currentVideoUrl = null,
+                videoBarDismissed = false,
+                videoSniffPinned = false,
             )
         }
         persistTabs()
@@ -537,6 +535,32 @@ class BrowserViewModel @Inject constructor(
         persistTabs()
     }
 
+    /**
+     * 加载进度高频回调：不写库，并略去细小步进，减轻富媒体页重组压力。
+     */
+    fun updateTabLoadProgress(tabId: String, progress: Int) {
+        val p = progress.coerceIn(0, 100)
+        val loading = p < 100
+        tabsFlow.update { list ->
+            list.map { tab ->
+                if (tab.id != tabId) return@map tab
+                if (tab.loadProgress == p && tab.isLoading == loading) return@map tab
+                if (p != 0 && p != 100 && loading && tab.isLoading) {
+                    if (kotlin.math.abs(p - tab.loadProgress) < 4) return@map tab
+                }
+                tab.copy(loadProgress = p, isLoading = loading)
+            }
+        }
+    }
+
+    /** 文档标题在加载过程中会变，此处只更新内存状态，落盘交给 [updateTab]。 */
+    fun updateTabDocumentTitle(tabId: String, title: String?) {
+        val t = title.orEmpty()
+        tabsFlow.update { list ->
+            list.map { if (it.id == tabId && it.title != t) it.copy(title = t) else it }
+        }
+    }
+
     fun reflectOmniboxFromPage(tabId: String, url: String) {
         if (tabId != activeId.value) return
         omnibox.value = url.normalizeTabPageUrl().omniboxDisplayUrl()
@@ -544,6 +568,19 @@ class BrowserViewModel @Inject constructor(
 
     private fun updateActiveTab(transform: (BrowserTab) -> BrowserTab) {
         updateTab(activeId.value, transform)
+    }
+
+    /** 要求 WebView 加载 [url]（递增 generation，避免与页内导航/后退抢 loadUrl）。 */
+    private fun requestWebViewLoad(url: String, transform: (BrowserTab) -> BrowserTab = { it }) {
+        updateActiveTab {
+            transform(it).copy(
+                url = url,
+                webLoadGeneration = it.webLoadGeneration + 1,
+                isLoading = true,
+                detectedVideos = emptyList(),
+                currentVideoUrl = null,
+            )
+        }
     }
 
     fun setActiveTab(id: String) {
@@ -1126,13 +1163,9 @@ class BrowserViewModel @Inject constructor(
         requestOmniboxDismissFocus()
         val prefs = uiState.value
         val url = HomePageModes.resolveUrl(prefs.homePageMode, prefs.customHomeUrl)
-        updateActiveTab {
+        requestWebViewLoad(url) {
             it.copy(
-                url = url,
                 title = "",
-                isLoading = true,
-                detectedVideos = emptyList(),
-                currentVideoUrl = null,
                 videoBarDismissed = false,
             )
         }
@@ -1158,9 +1191,7 @@ class BrowserViewModel @Inject constructor(
 
     fun reloadActiveTab() {
         val url = uiState.value.activeTab?.url ?: BrowserTab.BLANK_TAB
-        updateActiveTab {
-            it.copy(url = url, isLoading = true, detectedVideos = emptyList(), currentVideoUrl = null)
-        }
+        requestWebViewLoad(url)
         persistTabs()
     }
 

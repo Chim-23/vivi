@@ -31,7 +31,6 @@ import com.vivi.browser.web.ViviWebViewClient
 import com.vivi.browser.web.WebNavigationHolder
 import com.vivi.browser.web.attachVideoBridge
 import com.vivi.browser.web.configureForBrowsing
-import com.vivi.browser.web.isDisplayingTabUrl
 import com.vivi.browser.web.isViviWelcomeUrl
 import com.vivi.browser.web.loadBrowserUrl
 import com.vivi.browser.web.normalizeTabPageUrl
@@ -48,7 +47,7 @@ fun TabWebView(
     modifier: Modifier = Modifier,
 ) {
     var loadError by remember(tab.id) { mutableStateOf<String?>(null) }
-    var lastLoaded by remember(tab.id) { mutableStateOf<String?>(null) }
+    var appliedLoadGeneration by remember(tab.id) { mutableStateOf(0L) }
 
     Box(modifier = modifier) {
         AndroidView(
@@ -63,12 +62,10 @@ fun TabWebView(
                     attachVideoBridge { url, poster -> viewModel.onVideoCandidate(tab.id, url, poster) }
                     webChromeClient = ViviWebChromeClient(
                         onProgressChanged = { p ->
-                            viewModel.updateTab(tab.id) {
-                                it.copy(loadProgress = p, isLoading = p < 100)
-                            }
+                            viewModel.updateTabLoadProgress(tab.id, p)
                         },
                         onTitle = { title ->
-                            viewModel.updateTab(tab.id) { it.copy(title = title.orEmpty()) }
+                            viewModel.updateTabDocumentTitle(tab.id, title)
                         },
                     )
                     val contentClient = ViviWebViewClient(
@@ -76,10 +73,21 @@ fun TabWebView(
                         inject = inject,
                         rules = rules,
                         adblockEnabled = { adblockEnabled },
-                        onPageStarted = {
+                        onPageStarted = { startedUrl ->
                             loadError = null
+                            val pageUrl = startedUrl.normalizeTabPageUrl()
                             viewModel.updateTab(tab.id) {
+                                if (pageUrl.isBlank() && it.url.isViviWelcomeUrl()) {
+                                    return@updateTab it.copy(
+                                        isLoading = true,
+                                        detectedVideos = emptyList(),
+                                        currentVideoUrl = null,
+                                        videoBarDismissed = false,
+                                        videoSniffPinned = false,
+                                    )
+                                }
                                 it.copy(
+                                    url = pageUrl,
                                     isLoading = true,
                                     detectedVideos = emptyList(),
                                     currentVideoUrl = null,
@@ -87,6 +95,7 @@ fun TabWebView(
                                     videoSniffPinned = false,
                                 )
                             }
+                            viewModel.reflectOmniboxFromPage(tab.id, pageUrl)
                         },
                         onPageFinished = { url, title ->
                             val pageUrl = url.orEmpty().normalizeTabPageUrl()
@@ -109,9 +118,7 @@ fun TabWebView(
                                 )
                             }
                             viewModel.reflectOmniboxFromPage(tab.id, pageUrl)
-                            this@apply.post {
-                                viewModel.captureTabSnapshot(tab.id)
-                            }
+                            this@apply.postDelayed({ viewModel.captureTabSnapshot(tab.id) }, 400L)
                         },
                         onMainFrameError = { _, desc ->
                             loadError = desc
@@ -135,19 +142,16 @@ fun TabWebView(
                     ReaderWebViewHolder.register(tab.id, this)
                     WebNavigationHolder.register(tab.id, this)
                     loadBrowserUrl(tab.url)
-                    lastLoaded = tab.url
+                    appliedLoadGeneration = tab.webLoadGeneration
                 }
             },
             update = { webView ->
                 ReaderWebViewHolder.register(tab.id, webView)
                 WebNavigationHolder.register(tab.id, webView)
-                val target = tab.url
-                if (lastLoaded != target) {
-                    lastLoaded = target
-                    if (!webView.isDisplayingTabUrl(target)) {
-                        loadError = null
-                        webView.loadBrowserUrl(target)
-                    }
+                if (tab.webLoadGeneration != appliedLoadGeneration) {
+                    appliedLoadGeneration = tab.webLoadGeneration
+                    loadError = null
+                    webView.loadBrowserUrl(tab.url)
                 }
             },
             onRelease = { webView ->
