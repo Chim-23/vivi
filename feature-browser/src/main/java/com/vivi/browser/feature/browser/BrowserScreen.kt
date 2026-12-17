@@ -12,6 +12,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -22,6 +24,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
@@ -104,6 +107,7 @@ import com.vivi.browser.web.WebNavigationHolder
 import androidx.compose.material3.Surface
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.draw.clip
 import com.vivi.browser.player.NativePlayerScreen
 import com.vivi.browser.player.PlayerVideoItem
@@ -131,20 +135,24 @@ fun BrowserScreen(
 
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val bookmarks by viewModel.bookmarks.collectAsStateWithLifecycle()
+    val welcomeBookmarks by viewModel.welcomeBookmarks.collectAsStateWithLifecycle()
     val history by viewModel.history.collectAsStateWithLifecycle()
     val downloadItems by viewModel.downloadItems.collectAsStateWithLifecycle()
     val customSearchTest by viewModel.customSearchTest.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
+    var briefToastExtras by remember { mutableStateOf<BrowserViewModel.BriefMessage?>(null) }
     val scope = rememberCoroutineScope()
     val webViewOk = remember { isWebViewAvailable(context) }
 
     LaunchedEffect(viewModel) {
         viewModel.briefMessage.collect { msg ->
+            briefToastExtras = msg
             val result = snackbar.showSnackbar(
                 message = msg.text,
                 actionLabel = if (msg.actionOpenDownloads) "查看下载" else null,
                 duration = SnackbarDuration.Short,
             )
+            briefToastExtras = null
             if (msg.actionOpenDownloads && result == SnackbarResult.ActionPerformed) {
                 viewModel.showDownloads()
             }
@@ -261,8 +269,11 @@ fun BrowserScreen(
                 }
                 if (tab.url.isViviWelcomeUrl()) {
                     WelcomeHomeOverlay(
-                        bookmarks = bookmarks,
+                        bookmarks = welcomeBookmarks,
                         onOpenBookmark = viewModel::openUrl,
+                        onRenameBookmark = viewModel::renameBookmark,
+                        onDeleteBookmark = viewModel::deleteBookmark,
+                        onHideBookmark = viewModel::hideWelcomeBookmark,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
@@ -452,9 +463,18 @@ fun BrowserScreen(
             ) {
                 SnackbarHost(
                     hostState = snackbar,
-                    modifier = Modifier.padding(bottom = navBottom + 120.dp),
+                    modifier = Modifier
+                        .wrapContentSize()
+                        .padding(bottom = navBottom + 120.dp),
                 ) { data ->
-                    BriefToast(data)
+                    BriefToast(
+                        data = data,
+                        extras = briefToastExtras,
+                        onSuppressInterceptToast = {
+                            viewModel.suppressInterceptBlockToastsForSession()
+                            data.dismiss()
+                        },
+                    )
                 }
             }
         }
@@ -856,29 +876,41 @@ private fun SettingRow(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun BriefToast(data: SnackbarData) {
+private fun BriefToast(
+    data: SnackbarData,
+    extras: BrowserViewModel.BriefMessage?,
+    onSuppressInterceptToast: () -> Unit,
+) {
     val textStyle = MaterialTheme.typography.bodyMedium.copy(color = Color.White)
-    Row(
+    val actionStyle = textStyle.copy(color = MaterialTheme.colorScheme.inversePrimary)
+    FlowRow(
         modifier = Modifier
             .padding(horizontal = 32.dp)
             .widthIn(max = 320.dp)
             .background(Color.Black.copy(alpha = 0.35f), RoundedCornerShape(50))
             .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        verticalArrangement = Arrangement.Center,
     ) {
         Text(
             text = data.visuals.message,
             style = textStyle,
-            modifier = Modifier.weight(1f, fill = false),
+            textAlign = TextAlign.Center,
         )
         data.visuals.actionLabel?.let { label ->
             Text(
                 text = label,
-                style = textStyle.copy(color = MaterialTheme.colorScheme.inversePrimary),
-                modifier = Modifier
-                    .padding(start = 12.dp)
-                    .clickable { data.performAction() },
+                style = actionStyle,
+                modifier = Modifier.clickable { data.performAction() },
+            )
+        }
+        if (extras?.offerSuppressInterceptToast == true) {
+            Text(
+                text = "本次不再提示",
+                style = actionStyle,
+                modifier = Modifier.clickable(onClick = onSuppressInterceptToast),
             )
         }
     }

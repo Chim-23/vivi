@@ -117,6 +117,14 @@ fun SettingsScreen(
                 )
             }
             item {
+                SettingSwitch(
+                    label = "隐藏欢迎页全部快捷方式",
+                    subtitle = "不在欢迎页显示书签网格；书签菜单中仍保留",
+                    checked = state.hideWelcomeBookmarkTiles,
+                    onChecked = viewModel::setHideWelcomeBookmarkTiles,
+                )
+            }
+            item {
                 TextButton(
                     onClick = viewModel::clearVideoPlaybackCache,
                     modifier = Modifier.fillMaxWidth(),

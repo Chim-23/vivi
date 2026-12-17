@@ -214,6 +214,10 @@ fun DownloadsScreen(
                 longPressItem = null
                 renameTarget = menuItem
             },
+            onDelete = {
+                longPressItem = null
+                onDeleteItems(setOf(menuItem.id))
+            },
             onMultiSelect = {
                 longPressItem = null
                 selectionMode = true

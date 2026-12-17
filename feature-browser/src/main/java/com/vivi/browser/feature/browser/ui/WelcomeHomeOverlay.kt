@@ -4,7 +4,9 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,12 +48,52 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.net.URL
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun WelcomeHomeOverlay(
     bookmarks: List<BookmarkEntity>,
     onOpenBookmark: (String) -> Unit,
+    onRenameBookmark: (Long, String) -> Unit,
+    onDeleteBookmark: (Long) -> Unit,
+    onHideBookmark: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var menuBookmark by remember { mutableStateOf<BookmarkEntity?>(null) }
+    var renameBookmark by remember { mutableStateOf<BookmarkEntity?>(null) }
+
+    val menuTarget = menuBookmark
+    if (menuTarget != null) {
+        val label = menuTarget.title.ifBlank { bookmarkDisplayName(menuTarget.url) }
+        WelcomeBookmarkActionDialog(
+            displayTitle = label,
+            onDismiss = { menuBookmark = null },
+            onRename = {
+                menuBookmark = null
+                renameBookmark = menuTarget
+            },
+            onDelete = {
+                menuBookmark = null
+                onDeleteBookmark(menuTarget.id)
+            },
+            onHide = {
+                menuBookmark = null
+                onHideBookmark(menuTarget.id)
+            },
+        )
+    }
+
+    val renameTarget = renameBookmark
+    if (renameTarget != null) {
+        DownloadFileNameDialog(
+            title = "重命名",
+            initialName = renameTarget.title.ifBlank { bookmarkDisplayName(renameTarget.url) },
+            onDismiss = { renameBookmark = null },
+            onConfirm = { name ->
+                onRenameBookmark(renameTarget.id, name)
+                renameBookmark = null
+            },
+        )
+    }
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -72,6 +114,7 @@ fun WelcomeHomeOverlay(
                 BookmarkGridRows(
                     bookmarks = bookmarks,
                     onOpenBookmark = onOpenBookmark,
+                    onBookmarkLongPress = { menuBookmark = it },
                 )
             }
         }
@@ -82,6 +125,7 @@ fun WelcomeHomeOverlay(
 private fun BookmarkGridRows(
     bookmarks: List<BookmarkEntity>,
     onOpenBookmark: (String) -> Unit,
+    onBookmarkLongPress: (BookmarkEntity) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -97,6 +141,7 @@ private fun BookmarkGridRows(
                     WelcomeBookmarkCell(
                         bookmark = bookmark,
                         onClick = { onOpenBookmark(bookmark.url) },
+                        onLongClick = { onBookmarkLongPress(bookmark) },
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -108,10 +153,12 @@ private fun BookmarkGridRows(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun WelcomeBookmarkCell(
     bookmark: BookmarkEntity,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val label = bookmark.title.ifBlank { bookmarkDisplayName(bookmark.url) }
@@ -119,7 +166,7 @@ private fun WelcomeBookmarkCell(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
             .clip(ViviRadius.chip)
-            .clickable(onClick = onClick)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(vertical = 4.dp),
     ) {
         BookmarkSiteAvatar(url = bookmark.url, title = label, modifier = Modifier.size(44.dp))

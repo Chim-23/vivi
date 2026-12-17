@@ -27,6 +27,7 @@ fun DownloadItemActionDialog(
     item: DownloadListItem,
     onDismiss: () -> Unit,
     onRename: () -> Unit,
+    onDelete: () -> Unit,
     onMultiSelect: () -> Unit,
 ) {
     Dialog(onDismissRequest = onDismiss) {
@@ -49,6 +50,14 @@ fun DownloadItemActionDialog(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text("重命名", modifier = Modifier.fillMaxWidth())
+                    }
+                }
+                if (item.canOpenFile) {
+                    TextButton(
+                        onClick = onDelete,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("删除", modifier = Modifier.fillMaxWidth())
                     }
                 }
                 TextButton(

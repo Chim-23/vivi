@@ -32,6 +32,8 @@ class UserPreferences(private val context: Context) {
         val videoPrecheckEnabled = booleanPreferencesKey("video_precheck_enabled")
         val videoPlaybackCacheEnabled = booleanPreferencesKey("video_playback_cache_enabled")
         val videoDownloadCustomNameEnabled = booleanPreferencesKey("video_download_custom_name_enabled")
+        val hideWelcomeBookmarkTiles = booleanPreferencesKey("hide_welcome_bookmark_tiles")
+        val welcomeHiddenBookmarkIds = stringSetPreferencesKey("welcome_hidden_bookmark_ids")
         /** blank | welcome | custom */
         val homePageMode = stringPreferencesKey("home_page_mode")
         val customHomeUrl = stringPreferencesKey("custom_home_url")
@@ -63,6 +65,12 @@ class UserPreferences(private val context: Context) {
     }
     val videoDownloadCustomNameEnabled: Flow<Boolean> = context.dataStore.data.map {
         it[Keys.videoDownloadCustomNameEnabled] ?: true
+    }
+    val hideWelcomeBookmarkTiles: Flow<Boolean> = context.dataStore.data.map {
+        it[Keys.hideWelcomeBookmarkTiles] ?: false
+    }
+    val welcomeHiddenBookmarkIds: Flow<Set<String>> = context.dataStore.data.map {
+        it[Keys.welcomeHiddenBookmarkIds] ?: emptySet()
     }
     val homePageMode: Flow<String> = context.dataStore.data.map {
         it[Keys.homePageMode] ?: "welcome"
@@ -117,6 +125,26 @@ class UserPreferences(private val context: Context) {
 
     suspend fun setVideoDownloadCustomNameEnabled(value: Boolean) {
         context.dataStore.edit { it[Keys.videoDownloadCustomNameEnabled] = value }
+    }
+
+    suspend fun setHideWelcomeBookmarkTiles(value: Boolean) {
+        context.dataStore.edit { it[Keys.hideWelcomeBookmarkTiles] = value }
+    }
+
+    suspend fun hideWelcomeBookmark(id: Long) {
+        val key = id.toString()
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.welcomeHiddenBookmarkIds] ?: emptySet()
+            prefs[Keys.welcomeHiddenBookmarkIds] = current + key
+        }
+    }
+
+    suspend fun removeWelcomeHiddenBookmark(id: Long) {
+        val key = id.toString()
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.welcomeHiddenBookmarkIds] ?: emptySet()
+            prefs[Keys.welcomeHiddenBookmarkIds] = current - key
+        }
     }
 
     suspend fun setHomePageMode(value: String) {

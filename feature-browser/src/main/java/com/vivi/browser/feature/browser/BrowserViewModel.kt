@@ -86,6 +86,7 @@ data class BrowserUiState(
     val videoPrecheckEnabled: Boolean = true,
     val videoPlaybackCacheEnabled: Boolean = true,
     val videoDownloadCustomNameEnabled: Boolean = true,
+    val hideWelcomeBookmarkTiles: Boolean = false,
     val homePageMode: String = HomePageModes.WELCOME,
     val customHomeUrl: String = "",
     val externalUriBlockRules: Set<String> = emptySet(),
@@ -149,7 +150,11 @@ class BrowserViewModel @Inject constructor(
     data class BriefMessage(
         val text: String,
         val actionOpenDownloads: Boolean = false,
+        /** 拦截调起类 Toast 上显示「本次不再提示」 */
+        val offerSuppressInterceptToast: Boolean = false,
     )
+
+    private var suppressInterceptBlockToast = false
 
     private val _briefMessage = MutableSharedFlow<BriefMessage>(extraBufferCapacity = 8)
     val briefMessage: SharedFlow<BriefMessage> = _briefMessage.asSharedFlow()
@@ -163,10 +168,24 @@ class BrowserViewModel @Inject constructor(
     private val videoDownloadPrompt = MutableStateFlow<VideoDownloadPrompt?>(null)
     private val videoDownloadNamePrompt = MutableStateFlow<VideoDownloadNamePrompt?>(null)
 
-    fun notifyBrief(message: String, openDownloads: Boolean = false) {
+    fun notifyBrief(
+        message: String,
+        openDownloads: Boolean = false,
+        offerSuppressInterceptToast: Boolean = false,
+    ) {
         if (message.isNotBlank()) {
-            _briefMessage.tryEmit(BriefMessage(message, openDownloads))
+            _briefMessage.tryEmit(
+                BriefMessage(
+                    text = message,
+                    actionOpenDownloads = openDownloads,
+                    offerSuppressInterceptToast = offerSuppressInterceptToast,
+                ),
+            )
         }
+    }
+
+    fun suppressInterceptBlockToastsForSession() {
+        suppressInterceptBlockToast = true
     }
 
     fun onDownloadEnqueued(message: String = "已加入下载") {
@@ -207,7 +226,12 @@ class BrowserViewModel @Inject constructor(
         val pageUrl = uiState.value.activeTab?.url.orEmpty()
         val rules = uiState.value.externalUriBlockRules
         if (ExternalUriBlockRules.isBlocked(url, pageUrl, rules)) {
-            notifyBrief("已拦截 App 调起链接")
+            if (!suppressInterceptBlockToast) {
+                notifyBrief(
+                    "已拦截 App 调起链接",
+                    offerSuppressInterceptToast = true,
+                )
+            }
             return
         }
         externalUriPrompt.value = ExternalUriPrompt(
@@ -312,7 +336,10 @@ class BrowserViewModel @Inject constructor(
         combine(
             userPreferences.homePageMode,
             userPreferences.customHomeUrl,
-        ) { homeMode, homeUrl -> homeMode to homeUrl },
+            userPreferences.hideWelcomeBookmarkTiles,
+        ) { homeMode, homeUrl, hideWelcomeTiles ->
+            Triple(homeMode, homeUrl, hideWelcomeTiles)
+        },
         combine(
             userPreferences.hideVideoResourceBar,
             userPreferences.externalUriBlockRules,
@@ -321,7 +348,7 @@ class BrowserViewModel @Inject constructor(
         ) { hideVideoBar, uriRules, fabEnd, fabBottom ->
             Quad(hideVideoBar, uriRules, fabEnd, fabBottom)
         },
-    ) { (adblock, readerSp, dark), searchPrefs, (homeMode, homeUrl), (hideVideoBar, uriRules, fabEnd, fabBottom) ->
+    ) { (adblock, readerSp, dark), searchPrefs, (homeMode, homeUrl, hideWelcomeTiles), (hideVideoBar, uriRules, fabEnd, fabBottom) ->
         UserPrefsSnapshot(
             adblock = adblock,
             readerSp = readerSp,
@@ -333,6 +360,7 @@ class BrowserViewModel @Inject constructor(
             videoDownloadCustomName = searchPrefs.videoDownloadCustomName,
             homePageMode = homeMode,
             customHomeUrl = homeUrl,
+            hideWelcomeBookmarkTiles = hideWelcomeTiles,
             hideVideoResourceBar = hideVideoBar,
             externalUriBlockRules = uriRules,
             videoFabOffsetEndDp = fabEnd,
@@ -395,6 +423,7 @@ class BrowserViewModel @Inject constructor(
             videoPrecheckEnabled = prefs.videoPrecheck,
             videoPlaybackCacheEnabled = prefs.videoPlaybackCacheEnabled,
             videoDownloadCustomNameEnabled = prefs.videoDownloadCustomName,
+            hideWelcomeBookmarkTiles = prefs.hideWelcomeBookmarkTiles,
             homePageMode = prefs.homePageMode,
             customHomeUrl = prefs.customHomeUrl,
             externalUriBlockRules = prefs.externalUriBlockRules,
@@ -438,6 +467,7 @@ class BrowserViewModel @Inject constructor(
         val videoDownloadCustomName: Boolean,
         val homePageMode: String,
         val customHomeUrl: String,
+        val hideWelcomeBookmarkTiles: Boolean,
         val hideVideoResourceBar: Boolean,
         val externalUriBlockRules: Set<String>,
         val videoFabOffsetEndDp: Float,
@@ -1001,6 +1031,7 @@ class BrowserViewModel @Inject constructor(
         viewModelScope.launch { userPreferences.setVideoDownloadCustomNameEnabled(enabled) }
     }
 
+
     fun clearVideoPlaybackCache() {
         viewModelScope.launch(Dispatchers.IO) {
             com.vivi.browser.player.VideoPlaybackCache.clearCache(appContext)
@@ -1176,6 +1207,18 @@ class BrowserViewModel @Inject constructor(
     val bookmarks = bookmarkDao.observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val welcomeBookmarks = combine(
+        bookmarkDao.observeAll(),
+        userPreferences.hideWelcomeBookmarkTiles,
+        userPreferences.welcomeHiddenBookmarkIds,
+    ) { all, hideAll, hiddenIds ->
+        if (hideAll) {
+            emptyList()
+        } else {
+            all.filter { bookmark -> bookmark.id.toString() !in hiddenIds }
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val history = historyDao.observeRecent()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -1183,6 +1226,38 @@ class BrowserViewModel @Inject constructor(
         omnibox.value = url
         navigateFromOmnibox()
         overlay.value = Overlay.None
+    }
+
+    fun renameBookmark(id: Long, title: String) {
+        val trimmed = title.trim()
+        if (trimmed.isBlank()) {
+            notifyBrief("名称不能为空")
+            return
+        }
+        viewModelScope.launch {
+            val existing = bookmarkDao.getById(id) ?: return@launch
+            bookmarkDao.insert(existing.copy(title = trimmed))
+            notifyBrief("已重命名")
+        }
+    }
+
+    fun deleteBookmark(id: Long) {
+        viewModelScope.launch {
+            bookmarkDao.delete(id)
+            userPreferences.removeWelcomeHiddenBookmark(id)
+            notifyBrief("已删除书签")
+        }
+    }
+
+    fun hideWelcomeBookmark(id: Long) {
+        viewModelScope.launch {
+            userPreferences.hideWelcomeBookmark(id)
+            notifyBrief("已从欢迎页隐藏")
+        }
+    }
+
+    fun setHideWelcomeBookmarkTiles(hide: Boolean) {
+        viewModelScope.launch { userPreferences.setHideWelcomeBookmarkTiles(hide) }
     }
 
     fun openWelcomeHome() {
