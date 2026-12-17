@@ -20,6 +20,8 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -98,6 +100,14 @@ fun OmniBar(
         }
     }
 
+    fun submit() {
+        onSubmit()
+        suppressExternalSync = false
+        value = value.copy(selection = TextRange(0, 0))
+        focusManager.clearFocus(force = true)
+        keyboard?.hide()
+    }
+
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(ViviRadius.md),
@@ -148,15 +158,7 @@ fun OmniBar(
                     singleLine = true,
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                    keyboardActions = KeyboardActions(
-                        onGo = {
-                            onSubmit()
-                            suppressExternalSync = false
-                            value = value.copy(selection = TextRange(0, 0))
-                            focusManager.clearFocus(force = true)
-                            keyboard?.hide()
-                        },
-                    ),
+                    keyboardActions = KeyboardActions(onGo = { submit() }),
                     interactionSource = interactionSource,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -188,15 +190,36 @@ fun OmniBar(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.padding(start = ViviSpacing.xs),
             ) {
-                OmniChromeTabAction(
-                    tabCount = tabCount,
-                    onClick = onTabSwitcher,
-                )
-                OmniChromeIconAction(
-                    onClick = onMenu,
-                    icon = Icons.Default.MoreVert,
-                    description = "更多",
-                )
+                if (focused) {
+                    if (value.text.isNotEmpty()) {
+                        OmniChromeIconAction(
+                            onClick = {
+                                suppressExternalSync = true
+                                value = TextFieldValue("")
+                                onTextChange("")
+                                focusRequester.requestFocus()
+                            },
+                            icon = Icons.Default.Close,
+                            description = "清除",
+                        )
+                    }
+                    OmniChromeIconAction(
+                        onClick = { submit() },
+                        icon = Icons.AutoMirrored.Filled.ArrowForward,
+                        description = "前往",
+                        iconTint = MaterialTheme.colorScheme.primary,
+                    )
+                } else {
+                    OmniChromeTabAction(
+                        tabCount = tabCount,
+                        onClick = onTabSwitcher,
+                    )
+                    OmniChromeIconAction(
+                        onClick = onMenu,
+                        icon = Icons.Default.MoreVert,
+                        description = "更多",
+                    )
+                }
             }
         }
     }
@@ -228,7 +251,11 @@ private fun OmniChromeIconAction(
         modifier = Modifier
             .height(OmniChromeVisualHeight)
             .widthIn(min = OmniChromeIconTouchWidth)
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            )
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
     ) {
@@ -253,7 +280,11 @@ private fun OmniChromeTabAction(
             .defaultMinSize(minWidth = OmniChromeVisualHeight)
             .clip(OmniChromeTabShape)
             .border(OmniChromeTabBorder, borderColor, OmniChromeTabShape)
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            )
             .padding(horizontal = 5.dp),
         contentAlignment = Alignment.Center,
     ) {

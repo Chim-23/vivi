@@ -6,7 +6,9 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,7 +27,10 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import androidx.compose.material3.Icon
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -42,7 +47,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarData
 import androidx.compose.material3.SnackbarHost
+import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Switch
@@ -427,12 +434,21 @@ fun BrowserScreen(
             BackHandler { viewModel.dismissVideo() }
         }
 
-        SnackbarHost(
-            hostState = snackbar,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = if (fullscreenCover) 0.dp else bottomChromeInset),
-        )
+        if (snackbar.currentSnackbarData != null) {
+            val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            // 弹出时才创建窗口，才能叠在已打开的 BottomSheet / Dialog 之上
+            Popup(
+                alignment = Alignment.BottomCenter,
+                properties = PopupProperties(focusable = false),
+            ) {
+                SnackbarHost(
+                    hostState = snackbar,
+                    modifier = Modifier.padding(bottom = navBottom + 120.dp),
+                ) { data ->
+                    BriefToast(data)
+                }
+            }
+        }
         }
     }
 
@@ -777,5 +793,33 @@ private fun SettingRow(
             }
         }
         Switch(checked = checked, onCheckedChange = onChecked)
+    }
+}
+
+@Composable
+private fun BriefToast(data: SnackbarData) {
+    val textStyle = MaterialTheme.typography.bodyMedium.copy(color = Color.White)
+    Row(
+        modifier = Modifier
+            .padding(horizontal = 32.dp)
+            .widthIn(max = 320.dp)
+            .background(Color.Black.copy(alpha = 0.35f), RoundedCornerShape(50))
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = data.visuals.message,
+            style = textStyle,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        data.visuals.actionLabel?.let { label ->
+            Text(
+                text = label,
+                style = textStyle.copy(color = MaterialTheme.colorScheme.inversePrimary),
+                modifier = Modifier
+                    .padding(start = 12.dp)
+                    .clickable { data.performAction() },
+            )
+        }
     }
 }
