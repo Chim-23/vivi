@@ -17,6 +17,15 @@ object VideoUrls {
 
     fun needsMp4ConversionPrompt(url: String): Boolean = !isLikelyDirectMp4(url)
 
+    fun sanitizeFileName(raw: String, fallback: String = "video.bin"): String {
+        val trimmed = raw.trim().ifBlank { fallback }
+        val cleaned = trimmed
+            .replace(Regex("""[\\/:*?"<>|\n\r\t]"""), "_")
+            .trim('.')
+            .take(160)
+        return cleaned.ifBlank { fallback }
+    }
+
     fun suggestFileName(url: String, forceMp4: Boolean): String {
         if (forceMp4) return "vivi_${UUID.randomUUID().toString().take(8)}.mp4"
         val decoded = runCatching {

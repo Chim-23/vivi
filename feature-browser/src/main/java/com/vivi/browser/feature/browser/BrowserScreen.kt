@@ -80,6 +80,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.vivi.browser.design.ViviSpacing
 import com.vivi.browser.feature.browser.ui.BrowserChrome
 import com.vivi.browser.feature.browser.ui.ReaderWebViewHolder
+import com.vivi.browser.feature.browser.ui.DownloadFileNameDialog
 import com.vivi.browser.feature.browser.ui.DownloadsScreen
 import com.vivi.browser.feature.browser.ui.UrlListEntry
 import com.vivi.browser.feature.browser.ui.UrlListScreen
@@ -353,6 +354,7 @@ fun BrowserScreen(
                     onOpenFolder = viewModel::openDownloadFolder,
                     onDeleteItems = viewModel::deleteDownloads,
                     onOpenViviFolder = viewModel::openViviDownloadFolder,
+                    onRenameItem = viewModel::renameDownload,
                 )
             }
         }
@@ -574,6 +576,15 @@ fun BrowserScreen(
                 )
             }
         }
+    }
+
+    state.videoDownloadNamePrompt?.let { namePrompt ->
+        DownloadFileNameDialog(
+            title = "下载文件名",
+            initialName = namePrompt.suggestedName,
+            onDismiss = viewModel::dismissVideoDownloadNamePrompt,
+            onConfirm = viewModel::confirmVideoDownloadName,
+        )
     }
 
     state.videoDownloadPrompt?.let {

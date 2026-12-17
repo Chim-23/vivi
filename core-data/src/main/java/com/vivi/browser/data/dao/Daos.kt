@@ -76,6 +76,14 @@ interface DownloadDao {
     @Query("SELECT * FROM downloads WHERE id IN (:ids)")
     suspend fun getByIds(ids: List<Long>): List<DownloadEntity>
 
+    @Query("SELECT * FROM downloads WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): DownloadEntity?
+
+    @Query(
+        "UPDATE downloads SET fileName = :fileName, filePath = :filePath WHERE id = :id",
+    )
+    suspend fun updateFileLocation(id: Long, fileName: String, filePath: String)
+
     @Query("DELETE FROM downloads WHERE id IN (:ids)")
     suspend fun deleteByIds(ids: List<Long>)
 }

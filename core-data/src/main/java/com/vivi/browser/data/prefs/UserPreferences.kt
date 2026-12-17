@@ -31,6 +31,7 @@ class UserPreferences(private val context: Context) {
         val customSearchTemplate = stringPreferencesKey("custom_search_template")
         val videoPrecheckEnabled = booleanPreferencesKey("video_precheck_enabled")
         val videoPlaybackCacheEnabled = booleanPreferencesKey("video_playback_cache_enabled")
+        val videoDownloadCustomNameEnabled = booleanPreferencesKey("video_download_custom_name_enabled")
         /** blank | welcome | custom */
         val homePageMode = stringPreferencesKey("home_page_mode")
         val customHomeUrl = stringPreferencesKey("custom_home_url")
@@ -59,6 +60,9 @@ class UserPreferences(private val context: Context) {
     }
     val videoPlaybackCacheEnabled: Flow<Boolean> = context.dataStore.data.map {
         it[Keys.videoPlaybackCacheEnabled] ?: true
+    }
+    val videoDownloadCustomNameEnabled: Flow<Boolean> = context.dataStore.data.map {
+        it[Keys.videoDownloadCustomNameEnabled] ?: true
     }
     val homePageMode: Flow<String> = context.dataStore.data.map {
         it[Keys.homePageMode] ?: "welcome"
@@ -109,6 +113,10 @@ class UserPreferences(private val context: Context) {
 
     suspend fun setVideoPlaybackCacheEnabled(value: Boolean) {
         context.dataStore.edit { it[Keys.videoPlaybackCacheEnabled] = value }
+    }
+
+    suspend fun setVideoDownloadCustomNameEnabled(value: Boolean) {
+        context.dataStore.edit { it[Keys.videoDownloadCustomNameEnabled] = value }
     }
 
     suspend fun setHomePageMode(value: String) {

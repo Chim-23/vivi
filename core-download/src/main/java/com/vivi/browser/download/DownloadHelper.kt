@@ -164,17 +164,21 @@ class DownloadHelper @Inject constructor(
         referer: String?,
         userAgent: String?,
         convertToMp4: Boolean,
+        fileName: String,
         onResult: (success: Boolean, message: String) -> Unit,
     ) {
         scope.launch {
             val result = runCatching {
+                val name = VideoUrls.sanitizeFileName(
+                    fileName,
+                    fallback = VideoUrls.suggestFileName(url, convertToMp4),
+                )
                 if (convertToMp4) {
-                    downloadAsMp4(url, referer, userAgent ?: userAgentDefault)
+                    downloadAsMp4(url, referer, userAgent ?: userAgentDefault, name)
                 } else {
                     if (VideoUrls.isStreamManifest(url)) {
                         error("STREAM_MANIFEST")
                     }
-                    val name = VideoUrls.suggestFileName(url, forceMp4 = false)
                     enqueue(url, userAgent, name, referer)
                     "已加入下载队列：$name"
                 }
@@ -192,12 +196,28 @@ class DownloadHelper @Inject constructor(
         }
     }
 
+    suspend fun renameCompletedDownload(id: Long, newFileName: String): String? {
+        val entity = downloadDao.getById(id) ?: return "记录不存在"
+        if (entity.status != "completed") return "仅可重命名已完成的下载"
+        val file = DownloadFileActions.resolveFile(entity.filePath, entity.fileName)
+        if (!file.isFile) return "本地文件不存在"
+        val sanitized = VideoUrls.sanitizeFileName(newFileName, fallback = entity.fileName)
+        if (sanitized == entity.fileName) return null
+        val target = File(file.parentFile ?: DownloadFileActions.viviDownloadDir(), sanitized)
+        if (target.exists() && target.absolutePath != file.absolutePath) {
+            return "文件名已存在"
+        }
+        if (!file.renameTo(target)) return "重命名失败"
+        downloadDao.updateFileLocation(id, sanitized, target.absolutePath)
+        return null
+    }
+
     private suspend fun downloadAsMp4(
         url: String,
         referer: String?,
         userAgent: String?,
+        name: String,
     ): String = withContext(Dispatchers.IO) {
-        val name = VideoUrls.suggestFileName(url, forceMp4 = true)
         val dir = File(
             Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
             "vivi",

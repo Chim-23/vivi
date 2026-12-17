@@ -73,9 +73,12 @@ fun DownloadsScreen(
     onOpenFolder: (DownloadListItem) -> Unit,
     onDeleteItems: (Set<Long>) -> Unit,
     onOpenViviFolder: () -> Unit,
+    onRenameItem: (DownloadListItem, String) -> Unit,
 ) {
     var selectionMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf(setOf<Long>()) }
+    var longPressItem by remember { mutableStateOf<DownloadListItem?>(null) }
+    var renameTarget by remember { mutableStateOf<DownloadListItem?>(null) }
 
     fun clearSelection() {
         selectionMode = false
@@ -191,10 +194,7 @@ fun DownloadsScreen(
                                     toggleSelect(item.id)
                                 }
                             },
-                            onLongClick = {
-                                selectionMode = true
-                                selectedIds = selectedIds + item.id
-                            },
+                            onLongClick = { longPressItem = item },
                             onOpenFile = { onOpenFile(item) },
                             onOpenFolder = { onOpenFolder(item) },
                         )
@@ -203,6 +203,36 @@ fun DownloadsScreen(
                 item { Spacer(modifier = Modifier.height(ViviSpacing.lg)) }
             }
         }
+    }
+
+    val menuItem = longPressItem
+    if (menuItem != null) {
+        DownloadItemActionDialog(
+            item = menuItem,
+            onDismiss = { longPressItem = null },
+            onRename = {
+                longPressItem = null
+                renameTarget = menuItem
+            },
+            onMultiSelect = {
+                longPressItem = null
+                selectionMode = true
+                selectedIds = selectedIds + menuItem.id
+            },
+        )
+    }
+
+    val renameItem = renameTarget
+    if (renameItem != null) {
+        DownloadFileNameDialog(
+            title = "重命名",
+            initialName = renameItem.fileName,
+            onDismiss = { renameTarget = null },
+            onConfirm = { name ->
+                onRenameItem(renameItem, name)
+                renameTarget = null
+            },
+        )
     }
 }
 

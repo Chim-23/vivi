@@ -85,6 +85,7 @@ data class BrowserUiState(
     val customSearchTemplate: String = "https://www.baidu.com/s?wd=%s",
     val videoPrecheckEnabled: Boolean = true,
     val videoPlaybackCacheEnabled: Boolean = true,
+    val videoDownloadCustomNameEnabled: Boolean = true,
     val homePageMode: String = HomePageModes.WELCOME,
     val customHomeUrl: String = "",
     val externalUriBlockRules: Set<String> = emptySet(),
@@ -95,6 +96,7 @@ data class BrowserUiState(
     val videoFabOffsetBottomDp: Float = UserPreferences.VIDEO_FAB_OFFSET_BOTTOM_UNSET,
     val showVideoBarDismissDialog: Boolean = false,
     val videoDownloadPrompt: VideoDownloadPrompt? = null,
+    val videoDownloadNamePrompt: VideoDownloadNamePrompt? = null,
 ) {
     val activeTab: BrowserTab?
         get() = tabs.find { it.id == activeTabId } ?: tabs.firstOrNull()
@@ -115,6 +117,13 @@ data class ExternalUriPrompt(
 data class VideoDownloadPrompt(
     val url: String,
     val referer: String?,
+)
+
+data class VideoDownloadNamePrompt(
+    val url: String,
+    val referer: String?,
+    val convertToMp4: Boolean,
+    val suggestedName: String,
 )
 
 @HiltViewModel
@@ -152,6 +161,7 @@ class BrowserViewModel @Inject constructor(
     private val omniboxDismissFocusNonce = MutableStateFlow(0L)
     private val videoBarDismissDialog = MutableStateFlow(false)
     private val videoDownloadPrompt = MutableStateFlow<VideoDownloadPrompt?>(null)
+    private val videoDownloadNamePrompt = MutableStateFlow<VideoDownloadNamePrompt?>(null)
 
     fun notifyBrief(message: String, openDownloads: Boolean = false) {
         if (message.isNotBlank()) {
@@ -295,8 +305,9 @@ class BrowserViewModel @Inject constructor(
             userPreferences.customSearchTemplate,
             userPreferences.videoPrecheckEnabled,
             userPreferences.videoPlaybackCacheEnabled,
-        ) { engineId, customTpl, videoPrecheck, playbackCache ->
-            SearchAndVideoPrefs(engineId, customTpl, videoPrecheck, playbackCache)
+            userPreferences.videoDownloadCustomNameEnabled,
+        ) { engineId, customTpl, videoPrecheck, playbackCache, downloadCustomName ->
+            SearchAndVideoPrefs(engineId, customTpl, videoPrecheck, playbackCache, downloadCustomName)
         },
         combine(
             userPreferences.homePageMode,
@@ -319,6 +330,7 @@ class BrowserViewModel @Inject constructor(
             customSearchTemplate = searchPrefs.customSearchTemplate,
             videoPrecheck = searchPrefs.videoPrecheck,
             videoPlaybackCacheEnabled = searchPrefs.videoPlaybackCacheEnabled,
+            videoDownloadCustomName = searchPrefs.videoDownloadCustomName,
             homePageMode = homeMode,
             customHomeUrl = homeUrl,
             hideVideoResourceBar = hideVideoBar,
@@ -332,19 +344,25 @@ class BrowserViewModel @Inject constructor(
     private var downloadsHighlightClearJob: Job? = null
 
     private val overlayUiFlow = combine(
-        externalUriPrompt,
-        omniboxDismissFocusNonce,
-        videoBarDismissDialog,
-        videoDownloadPrompt,
+        combine(
+            externalUriPrompt,
+            omniboxDismissFocusNonce,
+            videoBarDismissDialog,
+            videoDownloadPrompt,
+            videoDownloadNamePrompt,
+        ) { uriPrompt, dismissNonce, videoBarDismiss, videoDlPrompt, videoNamePrompt ->
+            OverlayUiSnapshot(
+                externalUriPrompt = uriPrompt,
+                omniboxDismissNonce = dismissNonce,
+                showVideoBarDismissDialog = videoBarDismiss,
+                videoDownloadPrompt = videoDlPrompt,
+                videoDownloadNamePrompt = videoNamePrompt,
+                downloadsHighlightVideoUrl = null,
+            )
+        },
         downloadsHighlightVideoUrl,
-    ) { uriPrompt, dismissNonce, videoBarDismiss, videoDlPrompt, highlightUrl ->
-        OverlayUiSnapshot(
-            externalUriPrompt = uriPrompt,
-            omniboxDismissNonce = dismissNonce,
-            showVideoBarDismissDialog = videoBarDismiss,
-            videoDownloadPrompt = videoDlPrompt,
-            downloadsHighlightVideoUrl = highlightUrl,
-        )
+    ) { overlay, highlightUrl ->
+        overlay.copy(downloadsHighlightVideoUrl = highlightUrl)
     }
 
     val uiState: StateFlow<BrowserUiState> = combine(
@@ -376,6 +394,7 @@ class BrowserViewModel @Inject constructor(
             customSearchTemplate = prefs.customSearchTemplate,
             videoPrecheckEnabled = prefs.videoPrecheck,
             videoPlaybackCacheEnabled = prefs.videoPlaybackCacheEnabled,
+            videoDownloadCustomNameEnabled = prefs.videoDownloadCustomName,
             homePageMode = prefs.homePageMode,
             customHomeUrl = prefs.customHomeUrl,
             externalUriBlockRules = prefs.externalUriBlockRules,
@@ -386,6 +405,7 @@ class BrowserViewModel @Inject constructor(
             videoFabOffsetBottomDp = prefs.videoFabOffsetBottomDp,
             showVideoBarDismissDialog = overlayUi.showVideoBarDismissDialog,
             videoDownloadPrompt = overlayUi.videoDownloadPrompt,
+            videoDownloadNamePrompt = overlayUi.videoDownloadNamePrompt,
             downloadsHighlightVideoUrl = overlayUi.downloadsHighlightVideoUrl,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), BrowserUiState())
@@ -395,6 +415,7 @@ class BrowserViewModel @Inject constructor(
         val omniboxDismissNonce: Long,
         val showVideoBarDismissDialog: Boolean,
         val videoDownloadPrompt: VideoDownloadPrompt?,
+        val videoDownloadNamePrompt: VideoDownloadNamePrompt?,
         val downloadsHighlightVideoUrl: String?,
     )
 
@@ -403,6 +424,7 @@ class BrowserViewModel @Inject constructor(
         val customSearchTemplate: String,
         val videoPrecheck: Boolean,
         val videoPlaybackCacheEnabled: Boolean,
+        val videoDownloadCustomName: Boolean,
     )
 
     private data class UserPrefsSnapshot(
@@ -413,6 +435,7 @@ class BrowserViewModel @Inject constructor(
         val customSearchTemplate: String,
         val videoPrecheck: Boolean,
         val videoPlaybackCacheEnabled: Boolean,
+        val videoDownloadCustomName: Boolean,
         val homePageMode: String,
         val customHomeUrl: String,
         val hideVideoResourceBar: Boolean,
@@ -937,6 +960,10 @@ class BrowserViewModel @Inject constructor(
         viewModelScope.launch { userPreferences.setVideoPlaybackCacheEnabled(enabled) }
     }
 
+    fun setVideoDownloadCustomNameEnabled(enabled: Boolean) {
+        viewModelScope.launch { userPreferences.setVideoDownloadCustomNameEnabled(enabled) }
+    }
+
     fun clearVideoPlaybackCache() {
         viewModelScope.launch(Dispatchers.IO) {
             com.vivi.browser.player.VideoPlaybackCache.clearCache(appContext)
@@ -980,7 +1007,7 @@ class BrowserViewModel @Inject constructor(
         if (VideoUrls.needsMp4ConversionPrompt(url)) {
             videoDownloadPrompt.value = VideoDownloadPrompt(url, referer)
         } else {
-            startVideoDownload(url, referer, convertToMp4 = false)
+            openVideoDownloadNamePrompt(url, referer, convertToMp4 = false)
         }
     }
 
@@ -991,26 +1018,72 @@ class BrowserViewModel @Inject constructor(
     fun confirmVideoDownloadAsMp4() {
         val prompt = videoDownloadPrompt.value ?: return
         videoDownloadPrompt.value = null
-        startVideoDownload(prompt.url, prompt.referer, convertToMp4 = true)
+        openVideoDownloadNamePrompt(prompt.url, prompt.referer, convertToMp4 = true)
     }
 
     fun declineVideoDownloadMp4Conversion() {
         val prompt = videoDownloadPrompt.value ?: return
         videoDownloadPrompt.value = null
-        startVideoDownload(prompt.url, prompt.referer, convertToMp4 = false)
+        openVideoDownloadNamePrompt(prompt.url, prompt.referer, convertToMp4 = false)
     }
 
-    private fun startVideoDownload(url: String, referer: String?, convertToMp4: Boolean) {
+    fun dismissVideoDownloadNamePrompt() {
+        videoDownloadNamePrompt.value = null
+    }
+
+    fun confirmVideoDownloadName(fileName: String) {
+        val prompt = videoDownloadNamePrompt.value ?: return
+        videoDownloadNamePrompt.value = null
+        startVideoDownload(
+            url = prompt.url,
+            referer = prompt.referer,
+            convertToMp4 = prompt.convertToMp4,
+            fileName = fileName,
+        )
+    }
+
+    private fun openVideoDownloadNamePrompt(url: String, referer: String?, convertToMp4: Boolean) {
+        val suggested = VideoUrls.suggestFileName(url, forceMp4 = convertToMp4)
+        if (!uiState.value.videoDownloadCustomNameEnabled) {
+            startVideoDownload(url, referer, convertToMp4, suggested)
+            return
+        }
+        videoDownloadNamePrompt.value = VideoDownloadNamePrompt(
+            url = url,
+            referer = referer,
+            convertToMp4 = convertToMp4,
+            suggestedName = suggested,
+        )
+    }
+
+    private fun startVideoDownload(
+        url: String,
+        referer: String?,
+        convertToMp4: Boolean,
+        fileName: String,
+    ) {
         downloadHelper.downloadVideo(
             url = url,
             referer = referer,
             userAgent = null,
             convertToMp4 = convertToMp4,
+            fileName = fileName,
         ) { success, message ->
             if (success) {
                 onDownloadEnqueued(message)
             } else {
                 notifyBrief(message)
+            }
+        }
+    }
+
+    fun renameDownload(item: DownloadListItem, newFileName: String) {
+        viewModelScope.launch {
+            val error = downloadHelper.renameCompletedDownload(item.id, newFileName)
+            if (error != null) {
+                notifyBrief(error)
+            } else {
+                notifyBrief("已重命名")
             }
         }
     }

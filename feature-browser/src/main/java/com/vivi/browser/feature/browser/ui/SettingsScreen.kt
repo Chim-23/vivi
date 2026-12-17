@@ -109,6 +109,14 @@ fun SettingsScreen(
                 )
             }
             item {
+                SettingSwitch(
+                    label = "下载前自定义文件名",
+                    subtitle = "关闭后使用自动生成的文件名，不再弹出命名框",
+                    checked = state.videoDownloadCustomNameEnabled,
+                    onChecked = viewModel::setVideoDownloadCustomNameEnabled,
+                )
+            }
+            item {
                 TextButton(
                     onClick = viewModel::clearVideoPlaybackCache,
                     modifier = Modifier.fillMaxWidth(),
