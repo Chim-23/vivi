@@ -35,26 +35,53 @@ object DownloadFileActions {
         return fileProviderUri(context, file)?.toString()
     }
 
+    fun openCompletedFile(context: Context, filePath: String, fileName: String): Boolean {
+        if (ImageUrls.isImageFileName(fileName)) {
+            return openImageFile(context, filePath, fileName)
+        }
+        return openVideoFile(context, filePath, fileName)
+    }
+
+    fun openImageFile(context: Context, filePath: String, fileName: String): Boolean {
+        val file = resolveFile(filePath, fileName)
+        if (!file.isFile) return false
+        val uri = fileProviderUri(context, file) ?: return false
+        val mime = guessImageMime(fileName)
+        if (launchViewIntent(context, uri, mime, "查看图片")) return true
+        return launchViewIntent(context, uri, "image/*", "查看图片")
+    }
+
     fun openVideoFile(context: Context, filePath: String, fileName: String): Boolean {
         val file = resolveFile(filePath, fileName)
         if (!file.isFile) return false
         val uri = fileProviderUri(context, file) ?: return false
         val mime = guessVideoMime(fileName)
-        if (launchViewIntent(context, uri, mime)) return true
-        return launchViewIntent(context, uri, "video/*")
+        if (launchViewIntent(context, uri, mime, "播放视频")) return true
+        return launchViewIntent(context, uri, "video/*", "播放视频")
     }
 
-    private fun launchViewIntent(context: Context, uri: Uri, mime: String): Boolean {
+    private fun guessImageMime(fileName: String): String {
+        val lower = fileName.lowercase()
+        return when {
+            lower.endsWith(".png") -> "image/png"
+            lower.endsWith(".webp") -> "image/webp"
+            lower.endsWith(".gif") -> "image/gif"
+            lower.endsWith(".bmp") -> "image/bmp"
+            else -> "image/jpeg"
+        }
+    }
+
+    private fun launchViewIntent(context: Context, uri: Uri, mime: String, chooserTitle: String): Boolean {
         val view = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, mime)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            clipData = ClipData.newRawUri("video", uri)
+            clipData = ClipData.newRawUri("file", uri)
         }
-        val launch = Intent.createChooser(view, "播放视频").apply {
+        val launch = Intent.createChooser(view, chooserTitle).apply {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            clipData = ClipData.newRawUri("video", uri)
+            clipData = ClipData.newRawUri("file", uri)
         }
         return startActivitySafe(context, launch)
     }

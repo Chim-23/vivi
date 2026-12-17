@@ -3,6 +3,7 @@ package com.vivi.browser.feature.browser
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.vivi.browser.data.bookmark.BookmarkHtmlImport
 import com.vivi.browser.data.dao.BookmarkDao
 import com.vivi.browser.data.dao.HistoryDao
 import com.vivi.browser.data.dao.TabDao
@@ -13,9 +14,11 @@ import com.vivi.browser.data.prefs.UserPreferences
 import com.vivi.browser.download.DownloadFileActions
 import com.vivi.browser.download.DownloadHelper
 import com.vivi.browser.download.DownloadListItem
+import com.vivi.browser.download.ImageUrls
 import com.vivi.browser.download.VideoUrls
 import com.vivi.browser.inject.InjectPipeline
 import com.vivi.browser.reader.ArticleContent
+import com.vivi.browser.reader.ImageGalleryState
 import com.vivi.browser.web.BrowserTab
 import com.vivi.browser.web.HomePageModes
 import com.vivi.browser.web.isPlaceholderHome
@@ -75,6 +78,7 @@ data class BrowserUiState(
     val showVideoPicker: Boolean = false,
     val readerArticle: ArticleContent? = null,
     val readerSourceUrl: String = "",
+    val imageGallery: ImageGalleryState? = null,
     val videoUrl: String? = null,
     val videoReferer: String? = null,
     val videoPlaylist: List<DetectedVideo> = emptyList(),
@@ -98,6 +102,8 @@ data class BrowserUiState(
     val showVideoBarDismissDialog: Boolean = false,
     val videoDownloadPrompt: VideoDownloadPrompt? = null,
     val videoDownloadNamePrompt: VideoDownloadNamePrompt? = null,
+    val imageDownloadPrompt: ImageDownloadPrompt? = null,
+    val imageDownloadNamePrompt: ImageDownloadNamePrompt? = null,
 ) {
     val activeTab: BrowserTab?
         get() = tabs.find { it.id == activeTabId } ?: tabs.firstOrNull()
@@ -127,6 +133,18 @@ data class VideoDownloadNamePrompt(
     val suggestedName: String,
 )
 
+data class ImageDownloadPrompt(
+    val url: String,
+    val referer: String?,
+)
+
+data class ImageDownloadNamePrompt(
+    val url: String,
+    val referer: String?,
+    val convertToJpeg: Boolean,
+    val suggestedName: String,
+)
+
 @HiltViewModel
 class BrowserViewModel @Inject constructor(
     @ApplicationContext private val appContext: Context,
@@ -145,6 +163,7 @@ class BrowserViewModel @Inject constructor(
     private val chromeVisible = MutableStateFlow(true)
     private val overlay = MutableStateFlow(Overlay.None)
     private val reader = MutableStateFlow<Pair<ArticleContent, String>?>(null)
+    private val imageGallery = MutableStateFlow<ImageGalleryState?>(null)
     private val video = MutableStateFlow<VideoPlaybackState?>(null)
 
     data class BriefMessage(
@@ -167,6 +186,8 @@ class BrowserViewModel @Inject constructor(
     private val videoBarDismissDialog = MutableStateFlow(false)
     private val videoDownloadPrompt = MutableStateFlow<VideoDownloadPrompt?>(null)
     private val videoDownloadNamePrompt = MutableStateFlow<VideoDownloadNamePrompt?>(null)
+    private val imageDownloadPrompt = MutableStateFlow<ImageDownloadPrompt?>(null)
+    private val imageDownloadNamePrompt = MutableStateFlow<ImageDownloadNamePrompt?>(null)
 
     fun notifyBrief(
         message: String,
@@ -295,18 +316,19 @@ class BrowserViewModel @Inject constructor(
         combine(tabsFlow, activeId, omnibox, chromeVisible, overlay) { tabs, aid, ob, chrome, ov ->
             Quint(tabs, aid, ob, chrome, ov)
         },
-        combine(reader, video) { art, vid ->
-            art to vid
+        combine(reader, video, imageGallery) { art, vid, gallery ->
+            Triple(art, vid, gallery)
         },
-    ) { q, av ->
+    ) { q, avg ->
         CoreSnapshot(
             tabs = q.tabs,
             activeId = q.aid,
             omnibox = q.ob,
             chromeVisible = q.chrome,
             overlay = q.ov,
-            reader = av.first,
-            video = av.second,
+            reader = avg.first,
+            video = avg.second,
+            imageGallery = avg.third,
         )
     }
 
@@ -385,12 +407,20 @@ class BrowserViewModel @Inject constructor(
                 showVideoBarDismissDialog = videoBarDismiss,
                 videoDownloadPrompt = videoDlPrompt,
                 videoDownloadNamePrompt = videoNamePrompt,
+                imageDownloadPrompt = null,
+                imageDownloadNamePrompt = null,
                 downloadsHighlightVideoUrl = null,
             )
         },
+        imageDownloadPrompt,
+        imageDownloadNamePrompt,
         downloadsHighlightVideoUrl,
-    ) { overlay, highlightUrl ->
-        overlay.copy(downloadsHighlightVideoUrl = highlightUrl)
+    ) { overlay, imageDlPrompt, imageNamePrompt, highlightUrl ->
+        overlay.copy(
+            imageDownloadPrompt = imageDlPrompt,
+            imageDownloadNamePrompt = imageNamePrompt,
+            downloadsHighlightVideoUrl = highlightUrl,
+        )
     }
 
     val uiState: StateFlow<BrowserUiState> = combine(
@@ -412,6 +442,7 @@ class BrowserViewModel @Inject constructor(
             showVideoPicker = core.overlay == Overlay.Videos,
             readerArticle = core.reader?.first,
             readerSourceUrl = core.reader?.second.orEmpty(),
+            imageGallery = core.imageGallery,
             videoUrl = core.video?.currentUrl,
             videoReferer = core.video?.referer,
             videoPlaylist = core.video?.playlist.orEmpty(),
@@ -435,6 +466,8 @@ class BrowserViewModel @Inject constructor(
             showVideoBarDismissDialog = overlayUi.showVideoBarDismissDialog,
             videoDownloadPrompt = overlayUi.videoDownloadPrompt,
             videoDownloadNamePrompt = overlayUi.videoDownloadNamePrompt,
+            imageDownloadPrompt = overlayUi.imageDownloadPrompt,
+            imageDownloadNamePrompt = overlayUi.imageDownloadNamePrompt,
             downloadsHighlightVideoUrl = overlayUi.downloadsHighlightVideoUrl,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), BrowserUiState())
@@ -445,6 +478,8 @@ class BrowserViewModel @Inject constructor(
         val showVideoBarDismissDialog: Boolean,
         val videoDownloadPrompt: VideoDownloadPrompt?,
         val videoDownloadNamePrompt: VideoDownloadNamePrompt?,
+        val imageDownloadPrompt: ImageDownloadPrompt?,
+        val imageDownloadNamePrompt: ImageDownloadNamePrompt?,
         val downloadsHighlightVideoUrl: String?,
     )
 
@@ -497,6 +532,7 @@ class BrowserViewModel @Inject constructor(
         val overlay: Overlay,
         val reader: Pair<ArticleContent, String>?,
         val video: VideoPlaybackState?,
+        val imageGallery: ImageGalleryState?,
     )
 
     init {
@@ -833,6 +869,14 @@ class BrowserViewModel @Inject constructor(
         reader.value = null
     }
 
+    fun openImageGallery(gallery: ImageGalleryState) {
+        imageGallery.value = gallery
+    }
+
+    fun closeImageGallery() {
+        imageGallery.value = null
+    }
+
     fun onVideoCandidate(tabId: String, url: String, posterUrl: String? = null) {
         if (url.isBlank()) return
         val precheckEnabled = uiState.value.videoPrecheckEnabled
@@ -1145,6 +1189,81 @@ class BrowserViewModel @Inject constructor(
         }
     }
 
+    fun requestImageDownload(url: String, referer: String?) {
+        if (url.isBlank()) return
+        if (ImageUrls.needsJpegConversionPrompt(url)) {
+            imageDownloadPrompt.value = ImageDownloadPrompt(url, referer)
+        } else {
+            openImageDownloadNamePrompt(url, referer, convertToJpeg = false)
+        }
+    }
+
+    fun dismissImageDownloadPrompt() {
+        imageDownloadPrompt.value = null
+    }
+
+    fun confirmImageDownloadAsJpeg() {
+        val prompt = imageDownloadPrompt.value ?: return
+        imageDownloadPrompt.value = null
+        openImageDownloadNamePrompt(prompt.url, prompt.referer, convertToJpeg = true)
+    }
+
+    fun declineImageDownloadJpegConversion() {
+        val prompt = imageDownloadPrompt.value ?: return
+        imageDownloadPrompt.value = null
+        openImageDownloadNamePrompt(prompt.url, prompt.referer, convertToJpeg = false)
+    }
+
+    fun dismissImageDownloadNamePrompt() {
+        imageDownloadNamePrompt.value = null
+    }
+
+    fun confirmImageDownloadName(fileName: String) {
+        val prompt = imageDownloadNamePrompt.value ?: return
+        imageDownloadNamePrompt.value = null
+        startImageDownload(
+            url = prompt.url,
+            referer = prompt.referer,
+            convertToJpeg = prompt.convertToJpeg,
+            fileName = fileName,
+        )
+    }
+
+    private fun openImageDownloadNamePrompt(url: String, referer: String?, convertToJpeg: Boolean) {
+        val suggested = ImageUrls.suggestFileName(url, forceJpeg = convertToJpeg)
+        if (!uiState.value.videoDownloadCustomNameEnabled) {
+            startImageDownload(url, referer, convertToJpeg, suggested)
+            return
+        }
+        imageDownloadNamePrompt.value = ImageDownloadNamePrompt(
+            url = url,
+            referer = referer,
+            convertToJpeg = convertToJpeg,
+            suggestedName = suggested,
+        )
+    }
+
+    private fun startImageDownload(
+        url: String,
+        referer: String?,
+        convertToJpeg: Boolean,
+        fileName: String,
+    ) {
+        downloadHelper.downloadImage(
+            url = url,
+            referer = referer,
+            userAgent = null,
+            convertToJpeg = convertToJpeg,
+            fileName = fileName,
+        ) { success, message ->
+            if (success) {
+                onDownloadEnqueued(message)
+            } else {
+                notifyBrief(message)
+            }
+        }
+    }
+
     fun renameDownload(item: DownloadListItem, newFileName: String) {
         viewModelScope.launch {
             val error = downloadHelper.renameCompletedDownload(item.id, newFileName)
@@ -1242,10 +1361,37 @@ class BrowserViewModel @Inject constructor(
     }
 
     fun deleteBookmark(id: Long) {
+        deleteBookmarks(setOf(id))
+    }
+
+    fun deleteBookmarks(ids: Set<Long>) {
+        if (ids.isEmpty()) return
         viewModelScope.launch {
-            bookmarkDao.delete(id)
-            userPreferences.removeWelcomeHiddenBookmark(id)
-            notifyBrief("已删除书签")
+            bookmarkDao.deleteByIds(ids.toList())
+            ids.forEach { userPreferences.removeWelcomeHiddenBookmark(it) }
+            notifyBrief("已删除 ${ids.size} 条书签")
+        }
+    }
+
+    fun importBookmarksFromHtml(html: String) {
+        viewModelScope.launch(Dispatchers.Default) {
+            val parsed = BookmarkHtmlImport.parse(html)
+            if (parsed.isEmpty()) {
+                notifyBrief("未识别到可导入的书签")
+                return@launch
+            }
+            val existingUrls = bookmarkDao.observeAll().first().map { it.url }.toSet()
+            val toInsert = parsed
+                .filter { it.url !in existingUrls }
+                .map { BookmarkEntity(url = it.url, title = it.title) }
+            if (toInsert.isEmpty()) {
+                notifyBrief("书签均已存在，未新增")
+                return@launch
+            }
+            bookmarkDao.insertAll(toInsert)
+            val skipped = parsed.size - toInsert.size
+            val suffix = if (skipped > 0) "（跳过重复 $skipped 条）" else ""
+            notifyBrief("已导入 ${toInsert.size} 条书签$suffix")
         }
     }
 

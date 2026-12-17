@@ -85,6 +85,7 @@ import com.vivi.browser.feature.browser.ui.BrowserChrome
 import com.vivi.browser.feature.browser.ui.ReaderWebViewHolder
 import com.vivi.browser.feature.browser.ui.DownloadFileNameDialog
 import com.vivi.browser.feature.browser.ui.DownloadsScreen
+import com.vivi.browser.feature.browser.ui.BookmarksScreen
 import com.vivi.browser.feature.browser.ui.UrlListEntry
 import com.vivi.browser.feature.browser.ui.UrlListScreen
 import com.vivi.browser.feature.browser.ui.SettingsScreen
@@ -112,6 +113,8 @@ import androidx.compose.ui.draw.clip
 import com.vivi.browser.player.NativePlayerScreen
 import com.vivi.browser.player.PlayerVideoItem
 import com.vivi.browser.player.VideoInfoDialog
+import com.vivi.browser.reader.ImageGalleryScreen
+import com.vivi.browser.reader.ImageGalleryState
 import com.vivi.browser.reader.ReaderScreen
 import dagger.hilt.android.EntryPointAccessors
 import kotlinx.coroutines.launch
@@ -184,7 +187,8 @@ fun BrowserScreen(
     }
 
     val readerArticle = state.readerArticle
-    val fullscreenCover = readerArticle != null || state.showTabOverview ||
+    val imageGallery = state.imageGallery
+    val fullscreenCover = readerArticle != null || imageGallery != null || state.showTabOverview ||
         state.showDownloads || state.showSettings ||
         state.showBookmarks || state.showHistory
     val sheetOverlayOpen = state.showVideoPicker || state.showBrowserMenu
@@ -203,6 +207,9 @@ fun BrowserScreen(
 
     BackHandler(enabled = readerArticle != null) {
         viewModel.closeReader()
+    }
+    BackHandler(enabled = imageGallery != null) {
+        viewModel.closeImageGallery()
     }
     BackHandler(enabled = state.showTabOverview) {
         viewModel.dismissOverlay()
@@ -375,13 +382,13 @@ fun BrowserScreen(
                 modifier = Modifier.fillMaxSize(),
                 color = MaterialTheme.colorScheme.background,
             ) {
-                UrlListScreen(
-                    title = "书签",
-                    entries = bookmarks.map { b ->
-                        UrlListEntry(title = b.title, url = b.url, key = b.id)
-                    },
+                BookmarksScreen(
+                    bookmarks = bookmarks,
                     onBack = viewModel::dismissOverlay,
                     onOpenUrl = viewModel::openUrl,
+                    onRenameBookmark = viewModel::renameBookmark,
+                    onDeleteBookmarks = viewModel::deleteBookmarks,
+                    onImportHtml = viewModel::importBookmarksFromHtml,
                 )
             }
         }
@@ -430,6 +437,16 @@ fun BrowserScreen(
                     onFontLarger = { viewModel.setReaderFontSp(state.readerFontSp + 1f) },
                 )
             }
+        }
+
+        imageGallery?.let { gallery ->
+            ImageGalleryScreen(
+                gallery = gallery,
+                onBack = viewModel::closeImageGallery,
+                onDownloadImage = { url ->
+                    viewModel.requestImageDownload(url, gallery.sourceUrl)
+                },
+            )
         }
 
         state.videoUrl?.let { url ->
@@ -506,6 +523,23 @@ fun BrowserScreen(
                 viewModel.dismissOverlay()
             },
             onOpenVideoSniff = viewModel::openVideoSniffFromMenu,
+            onOpenImageGallery = {
+                viewModel.dismissOverlay()
+                val tabId = state.activeTabId
+                val sourceUrl = state.activeTab?.url.orEmpty()
+                ReaderWebViewHolder.extractGalleryImages(tabId) { images ->
+                    if (images.isEmpty()) {
+                        scope.launch { snackbar.showSnackbar("未找到正文图片") }
+                    } else {
+                        viewModel.openImageGallery(
+                            ImageGalleryState(
+                                images = images,
+                                sourceUrl = sourceUrl,
+                            ),
+                        )
+                    }
+                }
+            },
             onOpenReader = {
                 viewModel.dismissOverlay()
                 val tabId = state.activeTabId
@@ -604,6 +638,38 @@ fun BrowserScreen(
             initialName = namePrompt.suggestedName,
             onDismiss = viewModel::dismissVideoDownloadNamePrompt,
             onConfirm = viewModel::confirmVideoDownloadName,
+        )
+    }
+
+    state.imageDownloadNamePrompt?.let { namePrompt ->
+        DownloadFileNameDialog(
+            title = "下载文件名",
+            initialName = namePrompt.suggestedName,
+            onDismiss = viewModel::dismissImageDownloadNamePrompt,
+            onConfirm = viewModel::confirmImageDownloadName,
+        )
+    }
+
+    state.imageDownloadPrompt?.let {
+        AlertDialog(
+            onDismissRequest = viewModel::dismissImageDownloadPrompt,
+            title = { Text("转成 JPG 下载？") },
+            text = {
+                Text(
+                    "该图片不是常见 JPG/PNG 格式，" +
+                        "转成 JPG 便于相册查看，处理时间与图片大小有关。",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = viewModel::confirmImageDownloadAsJpeg) {
+                    Text("转成 JPG")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::declineImageDownloadJpegConversion) {
+                    Text("原格式")
+                }
+            },
         )
     }
 

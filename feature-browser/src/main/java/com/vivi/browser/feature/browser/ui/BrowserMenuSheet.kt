@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Videocam
@@ -60,6 +61,7 @@ fun BrowserMenuSheet(
     onOpenReader: () -> Unit,
     onOpenHome: () -> Unit,
     onOpenVideoSniff: () -> Unit,
+    onOpenImageGallery: () -> Unit,
 ) {
     val tab = state.activeTab
     val readerEnabled = tab != null &&
@@ -118,6 +120,12 @@ fun BrowserMenuSheet(
                         label = "嗅探",
                         icon = Icons.Filled.Videocam,
                         onClick = onOpenVideoSniff,
+                        enabled = readerEnabled,
+                    ),
+                    MenuActionItem(
+                        label = "看图",
+                        icon = Icons.Filled.Image,
+                        onClick = onOpenImageGallery,
                         enabled = readerEnabled,
                     ),
                     MenuActionItem("主页", Icons.Filled.Home, onOpenHome),

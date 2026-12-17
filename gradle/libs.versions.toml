@@ -13,6 +13,7 @@ datastore = "1.0.0"
 webkit = "1.10.0"
 media3 = "1.4.1"
 jsoup = "1.17.2"
+coil = "2.5.0"
 coroutines = "1.7.3"
 core-ktx = "1.12.0"
 
@@ -44,6 +45,7 @@ media3-datasource = { group = "androidx.media3", name = "media3-datasource", ver
 media3-database = { group = "androidx.media3", name = "media3-database", version.ref = "media3" }
 media3-transformer = { group = "androidx.media3", name = "media3-transformer", version.ref = "media3" }
 jsoup = { group = "org.jsoup", name = "jsoup", version.ref = "jsoup" }
+coil-compose = { group = "io.coil-kt", name = "coil-compose", version.ref = "coil" }
 kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
 
 [plugins]

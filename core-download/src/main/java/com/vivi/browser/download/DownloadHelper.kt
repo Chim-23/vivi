@@ -59,7 +59,7 @@ class DownloadHelper @Inject constructor(
     }
 
     fun openDownloadFile(context: Context, item: DownloadListItem): Boolean =
-        DownloadFileActions.openVideoFile(context, item.filePath, item.fileName)
+        DownloadFileActions.openCompletedFile(context, item.filePath, item.fileName)
 
     fun openDownloadFolder(item: DownloadListItem): Boolean =
         DownloadFileActions.openInFileManager(context, item.filePath, item.fileName)
@@ -159,6 +159,36 @@ class DownloadHelper @Inject constructor(
         }
     }
 
+    fun downloadImage(
+        url: String,
+        referer: String?,
+        userAgent: String?,
+        convertToJpeg: Boolean,
+        fileName: String,
+        onResult: (success: Boolean, message: String) -> Unit,
+    ) {
+        scope.launch {
+            val result = runCatching {
+                val name = ImageUrls.sanitizeFileName(
+                    fileName,
+                    fallback = ImageUrls.suggestFileName(url, convertToJpeg),
+                )
+                if (convertToJpeg) {
+                    downloadAsJpeg(url, referer, userAgent ?: userAgentDefault, name)
+                } else {
+                    enqueue(url, userAgent, name, referer)
+                    "已加入下载队列：$name"
+                }
+            }
+            result.fold(
+                onSuccess = { msg -> onResult(true, msg) },
+                onFailure = { e ->
+                    onResult(false, e.message ?: "下载失败")
+                },
+            )
+        }
+    }
+
     fun downloadVideo(
         url: String,
         referer: String?,
@@ -210,6 +240,43 @@ class DownloadHelper @Inject constructor(
         if (!file.renameTo(target)) return "重命名失败"
         downloadDao.updateFileLocation(id, sanitized, target.absolutePath)
         return null
+    }
+
+    private suspend fun downloadAsJpeg(
+        url: String,
+        referer: String?,
+        userAgent: String,
+        name: String,
+    ): String = withContext(Dispatchers.IO) {
+        val dir = File(
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+            "vivi",
+        )
+        dir.mkdirs()
+        val output = File(dir, name)
+        val rowId = downloadDao.insert(
+            DownloadEntity(
+                url = url,
+                filePath = output.absolutePath,
+                fileName = name,
+                status = "transcoding",
+            ),
+        )
+        val transcode = ImageJpegTranscoder.transcodeUrlToJpeg(
+            url = url,
+            referer = referer,
+            userAgent = userAgent,
+            outputPath = output.absolutePath,
+        )
+        if (transcode.isSuccess) {
+            val size = output.length().coerceAtLeast(0L)
+            downloadDao.updateProgress(rowId, "completed", size, size)
+            "图片已保存：${output.absolutePath}"
+        } else {
+            downloadDao.updateProgress(rowId, "failed", 0, 0)
+            transcode.exceptionOrNull()?.let { throw it }
+            error("转码失败")
+        }
     }
 
     private suspend fun downloadAsMp4(

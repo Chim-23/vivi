@@ -19,8 +19,11 @@ android {
 dependencies {
     implementation(platform(libs.compose.bom))
     implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.activity.compose)
     implementation("androidx.core:core:1.12.0")
     implementation(libs.compose.ui)
+    implementation("androidx.compose.foundation:foundation")
+    implementation(libs.coil.compose)
     implementation(libs.compose.material3)
     implementation(libs.compose.material.icons)
     implementation(libs.compose.ui.tooling.preview)

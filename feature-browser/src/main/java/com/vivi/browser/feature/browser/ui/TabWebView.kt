@@ -24,6 +24,8 @@ import com.vivi.browser.feature.browser.BrowserViewModel
 import com.vivi.browser.inject.InjectPipeline
 import com.vivi.browser.reader.ArticleContent
 import com.vivi.browser.reader.ArticleExtractor
+import com.vivi.browser.reader.GalleryImage
+import com.vivi.browser.reader.GalleryImageExtractor
 import com.vivi.browser.rules.SiteRuleEngine
 import com.vivi.browser.web.BrowserTab
 import com.vivi.browser.web.ViviWebChromeClient
@@ -220,6 +222,25 @@ object ReaderWebViewHolder {
                     val h = html?.decodeJsString() ?: ""
                     onResult(ArticleExtractor.fromHtml(h, wv.title ?: pageUrl))
                 }
+            }
+        }
+    }
+
+    fun extractGalleryImages(tabId: String, onResult: (List<GalleryImage>) -> Unit) {
+        val wv = map[tabId] ?: return onResult(emptyList())
+        if (wv.url?.isViviWelcomeUrl() == true) return onResult(emptyList())
+        val pageUrl = wv.url.orEmpty()
+        wv.evaluateJavascript(GalleryImageExtractor.EXTRACT_JS) { json ->
+            val cleaned = json?.trim()?.decodeJsString().orEmpty()
+            var images = GalleryImageExtractor.fromJson(cleaned)
+            if (images.isEmpty()) {
+                wv.evaluateJavascript("document.documentElement.outerHTML") { html ->
+                    val h = html?.decodeJsString().orEmpty()
+                    images = GalleryImageExtractor.fromArticleHtml(h, pageUrl)
+                    onResult(images)
+                }
+            } else {
+                onResult(images)
             }
         }
     }
