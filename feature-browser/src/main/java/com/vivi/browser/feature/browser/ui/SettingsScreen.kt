@@ -427,7 +427,7 @@ private fun SettingSelectMenuItem(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = if (selected) ViviSpacing.xs else 0.dp, vertical = 2.dp)
+            .padding(vertical = 2.dp)
             .then(
                 if (selected) {
                     Modifier
