@@ -102,7 +102,8 @@ fun NativePlayerScreen(
     val isRemoteMedia = videoUrl.startsWith("http://") || videoUrl.startsWith("https://")
     val effectivePlaybackCache = playbackCacheEnabled && isRemoteMedia
 
-    val player = remember(referer, cookieHeader, effectivePlaybackCache) {
+    // 重组时 cookieHeader 可能随网页 Cookie 变化；若据此重建播放器，新实例不会装载媒体而黑屏
+    val player = remember {
         val dataSourceFactory = VideoPlaybackCache.playbackDataSourceFactory(
             context = context,
             referer = referer,
@@ -199,7 +200,7 @@ fun NativePlayerScreen(
         }
     }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(player) {
         onDispose { player.release() }
     }
 
