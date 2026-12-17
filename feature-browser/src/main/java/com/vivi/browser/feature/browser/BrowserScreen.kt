@@ -709,6 +709,10 @@ private fun VideoPickerRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .combinedClickable(
+                onClick = { if (enabled) onPlay() },
+                onLongClick = onLongPressInfo,
+            )
             .padding(vertical = ViviSpacing.xs),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -723,11 +727,7 @@ private fun VideoPickerRow(
         Column(
             modifier = Modifier
                 .weight(1f)
-                .padding(end = 4.dp)
-                .combinedClickable(
-                    onClick = { if (enabled) onPlay() },
-                    onLongClick = onLongPressInfo,
-                ),
+                .padding(end = 4.dp),
         ) {
             Text(
                 videoDisplayLabel(video.url),
