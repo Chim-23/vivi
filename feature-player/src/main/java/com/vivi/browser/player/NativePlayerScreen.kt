@@ -8,8 +8,10 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -50,7 +52,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -70,6 +74,7 @@ data class PlayerDownloadButtonUi(
     val completed: Boolean = false,
 )
 
+@OptIn(ExperimentalFoundationApi::class)
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
 fun NativePlayerScreen(
@@ -92,6 +97,8 @@ fun NativePlayerScreen(
     val hasMultiple = items.size > 1
     var showPlaylist by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(false) }
+    var playlistInfoItem by remember { mutableStateOf<PlayerVideoItem?>(null) }
+    val clipboard = LocalClipboardManager.current
     LaunchedEffect(controlsVisible) {
         if (!controlsVisible) showPlaylist = false
     }
@@ -356,7 +363,10 @@ fun NativePlayerScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable(onClick = selectAndPlay)
+                                    .combinedClickable(
+                                        onClick = selectAndPlay,
+                                        onLongClick = { playlistInfoItem = item },
+                                    )
                                     .padding(horizontal = 12.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -405,6 +415,19 @@ fun NativePlayerScreen(
                     }
                 }
             }
+        }
+
+        playlistInfoItem?.let { info ->
+            VideoInfoDialog(
+                videoUrl = info.url,
+                posterUrl = info.posterUrl,
+                referer = referer,
+                onDismiss = { playlistInfoItem = null },
+                onCopyUrl = {
+                    clipboard.setText(AnnotatedString(info.url))
+                    playlistInfoItem = null
+                },
+            )
         }
     }
 }
@@ -456,44 +479,4 @@ private fun PlayerDownloadIconButton(
     }
 }
 
-private fun guessMime(url: String): String? {
-    val label = playerVideoLabel(url).lowercase()
-    return when {
-        url.contains(".m3u8", ignoreCase = true) || label.endsWith(".m3u8") ->
-            MimeTypes.APPLICATION_M3U8
-        url.contains(".mpd", ignoreCase = true) || label.endsWith(".mpd") ->
-            MimeTypes.APPLICATION_MPD
-        url.contains(".mp4", ignoreCase = true) || label.endsWith(".mp4") ->
-            MimeTypes.VIDEO_MP4
-        url.contains(".webm", ignoreCase = true) || label.endsWith(".webm") ->
-            MimeTypes.VIDEO_WEBM
-        url.contains(".mkv", ignoreCase = true) || label.endsWith(".mkv") ->
-            "video/x-matroska"
-        url.startsWith("content:") || url.startsWith("file:") ->
-            mimeFromFileName(label)
-        else -> null
-    }
-}
-
-private fun mimeFromFileName(lowerName: String): String = when {
-    lowerName.endsWith(".m3u8") -> MimeTypes.APPLICATION_M3U8
-    lowerName.endsWith(".webm") -> MimeTypes.VIDEO_WEBM
-    lowerName.endsWith(".mkv") -> "video/x-matroska"
-    else -> MimeTypes.VIDEO_MP4
-}
-
-private fun playerVideoLabel(url: String): String {
-    if (url.startsWith("content:")) {
-        val seg = android.net.Uri.parse(url).lastPathSegment
-        if (!seg.isNullOrBlank()) {
-            return java.net.URLDecoder.decode(seg, Charsets.UTF_8.name())
-        }
-    }
-    if (url.startsWith("file:")) {
-        return runCatching { java.io.File(java.net.URI(url)).name }.getOrElse { url }
-    }
-    val path = runCatching { java.net.URI(url).path }.getOrNull()?.takeIf { it.isNotBlank() }
-        ?: url.substringAfter("://").substringAfter('/')
-    val segment = path.substringAfterLast('/').takeIf { it.isNotBlank() } ?: url
-    return java.net.URLDecoder.decode(segment, Charsets.UTF_8.name())
-}
+private fun guessMime(url: String): String? = guessVideoMimeLabel(url)

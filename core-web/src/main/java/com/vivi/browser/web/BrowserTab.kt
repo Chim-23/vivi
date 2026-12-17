@@ -15,6 +15,8 @@ data class BrowserTab(
     val currentVideoUrl: String? = null,
     /** 用户右滑关闭检测条（离开页面前不再显示） */
     val videoBarDismissed: Boolean = false,
+    /** 菜单「打开嗅探」后显示悬浮按钮，直至离开页面或手动关闭 */
+    val videoSniffPinned: Boolean = false,
 ) {
     companion object {
         /** 新建标签默认：空白页，不发起网络请求 */

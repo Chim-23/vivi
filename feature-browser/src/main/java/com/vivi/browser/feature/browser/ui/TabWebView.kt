@@ -84,6 +84,7 @@ fun TabWebView(
                                     detectedVideos = emptyList(),
                                     currentVideoUrl = null,
                                     videoBarDismissed = false,
+                                    videoSniffPinned = false,
                                 )
                             }
                         },

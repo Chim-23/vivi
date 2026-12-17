@@ -7,7 +7,9 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -67,9 +69,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -103,6 +106,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import com.vivi.browser.player.NativePlayerScreen
 import com.vivi.browser.player.PlayerVideoItem
+import com.vivi.browser.player.VideoInfoDialog
 import com.vivi.browser.reader.ReaderScreen
 import dagger.hilt.android.EntryPointAccessors
 import kotlinx.coroutines.launch
@@ -302,9 +306,12 @@ fun BrowserScreen(
         }
 
         state.activeTab?.let { videoTab ->
-            val showVideoFab = videoTab.detectedVideos.isNotEmpty() &&
+            val sniffPinned = videoTab.videoSniffPinned
+            val onRealPage = !videoTab.url.isBlank() && !videoTab.url.isViviWelcomeUrl()
+            val showVideoFab = onRealPage &&
                 !videoTab.videoBarDismissed &&
-                !state.hideVideoResourceBar
+                (sniffPinned || !state.hideVideoResourceBar) &&
+                (videoTab.detectedVideos.isNotEmpty() || sniffPinned)
             DraggableVideoFab(
                 visible = showVideoFab,
                 videoCount = videoTab.detectedVideos.size,
@@ -476,6 +483,7 @@ fun BrowserScreen(
                 viewModel.openConfiguredHome()
                 viewModel.dismissOverlay()
             },
+            onOpenVideoSniff = viewModel::openVideoSniffFromMenu,
             onOpenReader = {
                 viewModel.dismissOverlay()
                 val tabId = state.activeTabId
@@ -493,6 +501,8 @@ fun BrowserScreen(
     if (state.showVideoPicker) {
         val tab = state.activeTab
         if (tab != null) {
+            var pickerInfoVideo by remember(tab.id) { mutableStateOf<DetectedVideo?>(null) }
+            val pickerClipboard = LocalClipboardManager.current
             val sheetListMaxHeight = LocalConfiguration.current.screenHeightDp.dp * 0.58f
             ModalBottomSheet(onDismissRequest = viewModel::dismissOverlay) {
                 Column(
@@ -501,8 +511,29 @@ fun BrowserScreen(
                         .padding(horizontal = ViviSpacing.lg)
                         .padding(bottom = ViviSpacing.lg),
                 ) {
-                    Text("选择视频资源", style = MaterialTheme.typography.titleLarge)
-                    Spacer(modifier = Modifier.height(ViviSpacing.sm))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "选择视频资源",
+                            style = MaterialTheme.typography.titleLarge,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = { viewModel.resniffActiveTabVideos(clearExisting = true) }) {
+                            Text("重新嗅探")
+                        }
+                    }
+                    if (tab.detectedVideos.isEmpty()) {
+                        Text(
+                            "暂未检测到视频。请先在页面中尝试播放，再点「重新嗅探」。",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(bottom = ViviSpacing.sm),
+                        )
+                    } else {
+                        Spacer(modifier = Modifier.height(ViviSpacing.sm))
+                    }
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -524,10 +555,23 @@ fun BrowserScreen(
                                     viewModel.dismissOverlay(clearDownloadHighlight = false)
                                     viewModel.showDownloads(video.url)
                                 },
+                                onLongPressInfo = { pickerInfoVideo = video },
                             )
                         }
                     }
                 }
+            }
+            pickerInfoVideo?.let { infoVideo ->
+                VideoInfoDialog(
+                    videoUrl = infoVideo.url,
+                    posterUrl = infoVideo.posterUrl,
+                    referer = tab.url,
+                    onDismiss = { pickerInfoVideo = null },
+                    onCopyUrl = {
+                        pickerClipboard.setText(AnnotatedString(infoVideo.url))
+                        pickerInfoVideo = null
+                    },
+                )
             }
         }
     }
@@ -646,6 +690,7 @@ private fun List<com.vivi.browser.download.DownloadListItem>.toPlayerDownloadBut
     )
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun VideoPickerRow(
     video: DetectedVideo,
@@ -653,6 +698,7 @@ private fun VideoPickerRow(
     onPlay: () -> Unit,
     onDownload: () -> Unit,
     onOpenDownloads: () -> Unit,
+    onLongPressInfo: () -> Unit,
 ) {
     val enabled = video.isListedForPlayback
     val statusLabel = when (video.precheckStatus) {
@@ -663,7 +709,6 @@ private fun VideoPickerRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(enabled = enabled, onClick = onPlay)
             .padding(vertical = ViviSpacing.xs),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -678,7 +723,11 @@ private fun VideoPickerRow(
         Column(
             modifier = Modifier
                 .weight(1f)
-                .padding(end = 4.dp),
+                .padding(end = 4.dp)
+                .combinedClickable(
+                    onClick = { if (enabled) onPlay() },
+                    onLongClick = onLongPressInfo,
+                ),
         ) {
             Text(
                 videoDisplayLabel(video.url),

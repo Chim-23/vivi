@@ -14,6 +14,7 @@ import com.vivi.browser.download.DownloadFileActions
 import com.vivi.browser.download.DownloadHelper
 import com.vivi.browser.download.DownloadListItem
 import com.vivi.browser.download.VideoUrls
+import com.vivi.browser.inject.InjectPipeline
 import com.vivi.browser.reader.ArticleContent
 import com.vivi.browser.web.BrowserTab
 import com.vivi.browser.web.HomePageModes
@@ -124,6 +125,7 @@ class BrowserViewModel @Inject constructor(
     private val bookmarkDao: BookmarkDao,
     private val userPreferences: UserPreferences,
     private val downloadHelper: DownloadHelper,
+    private val injectPipeline: InjectPipeline,
 ) : ViewModel() {
 
     private val bootTab = BrowserTab(url = BrowserTab.DEFAULT_HOME)
@@ -629,6 +631,37 @@ class BrowserViewModel @Inject constructor(
     }
 
     fun showVideoPicker() { overlay.value = Overlay.Videos }
+
+    /** 菜单「打开嗅探」：显示悬浮按钮并扫描当前页 */
+    fun openVideoSniffFromMenu() {
+        val tab = uiState.value.activeTab ?: return
+        if (tab.url.isBlank() || tab.url.isViviWelcomeUrl()) {
+            notifyBrief("请先在网页中打开视频页面")
+            return
+        }
+        overlay.value = Overlay.None
+        updateActiveTab {
+            it.copy(videoBarDismissed = false, videoSniffPinned = true)
+        }
+        resniffActiveTabVideos(clearExisting = false)
+        notifyBrief("已打开视频嗅探")
+    }
+
+    fun resniffActiveTabVideos(clearExisting: Boolean = false) {
+        val tabId = activeId.value
+        if (clearExisting) {
+            updateActiveTab { it.copy(detectedVideos = emptyList(), currentVideoUrl = null) }
+        }
+        val webView = WebNavigationHolder.getWebView(tabId)
+        if (webView == null) {
+            notifyBrief("当前页面无法嗅探")
+            return
+        }
+        injectPipeline.resniffVideos(webView)
+        if (clearExisting) {
+            notifyBrief("正在重新嗅探")
+        }
+    }
     fun dismissOverlay(clearDownloadHighlight: Boolean = true) {
         overlay.value = Overlay.None
         if (clearDownloadHighlight) {
@@ -921,12 +954,12 @@ class BrowserViewModel @Inject constructor(
 
     fun dismissVideoResourceBarForPage() {
         videoBarDismissDialog.value = false
-        updateActiveTab { it.copy(videoBarDismissed = true) }
+        updateActiveTab { it.copy(videoBarDismissed = true, videoSniffPinned = false) }
     }
 
     fun permanentlyHideVideoResourceBar() {
         videoBarDismissDialog.value = false
-        updateActiveTab { it.copy(videoBarDismissed = true) }
+        updateActiveTab { it.copy(videoBarDismissed = true, videoSniffPinned = false) }
         viewModelScope.launch {
             userPreferences.setHideVideoResourceBar(true)
             notifyBrief("已永久关闭视频悬浮按钮，可在设置中重新开启")
