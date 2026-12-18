@@ -27,6 +27,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
@@ -48,6 +49,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.vivi.browser.design.ViviSpacing
 import com.vivi.browser.download.DownloadListItem
+import com.vivi.browser.download.ImageUrls
 import com.vivi.browser.web.VideoUrlKeys
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -348,13 +350,14 @@ private fun DownloadRow(
                     }
                 }
                 if (item.canOpenFile) {
+                    val isImage = ImageUrls.isImageFileName(item.fileName)
                     IconButton(
                         onClick = onOpenFile,
                         modifier = Modifier.size(36.dp),
                     ) {
                         Icon(
-                            Icons.Filled.PlayArrow,
-                            contentDescription = "播放视频",
+                            if (isImage) Icons.Filled.Image else Icons.Filled.PlayArrow,
+                            contentDescription = if (isImage) "查看图片" else "播放视频",
                             modifier = Modifier.size(22.dp),
                         )
                     }

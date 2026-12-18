@@ -97,7 +97,10 @@ import com.vivi.browser.player.PlayerDownloadButtonUi
 import com.vivi.browser.feature.browser.ui.BrowserMenuSheet
 import com.vivi.browser.feature.browser.ui.WelcomeHomeOverlay
 import com.vivi.browser.web.ExternalUriBlockRules
+import com.vivi.browser.web.HomePageModes
+import com.vivi.browser.web.isPlaceholderHome
 import com.vivi.browser.web.isViviWelcomeUrl
+import com.vivi.browser.web.normalizeTabPageUrl
 import com.vivi.browser.feature.browser.ui.TabWebView
 import com.vivi.browser.feature.browser.ui.VideoThumbnail
 import com.vivi.browser.web.DetectedVideo
@@ -192,7 +195,14 @@ fun BrowserScreen(
         state.showDownloads || state.showSettings ||
         state.showBookmarks || state.showHistory
     val sheetOverlayOpen = state.showVideoPicker || state.showBrowserMenu
-    val canWebBack = state.activeTab?.canGoBack == true
+    val pendingReturnOverlay = state.returnOverlayOnWebBack != null
+    val configuredHomeUrl = HomePageModes.resolveUrl(state.homePageMode, state.customHomeUrl)
+    val atConfiguredHome = remember(state.activeTab?.url, configuredHomeUrl) {
+        val tabUrl = state.activeTab?.url.orEmpty().normalizeTabPageUrl()
+        tabUrl.isPlaceholderHome() || tabUrl == configuredHomeUrl.normalizeTabPageUrl()
+    }
+    val canWebBack =
+        state.activeTab?.canGoBack == true || pendingReturnOverlay || !atConfiguredHome
 
     LaunchedEffect(fullscreenCover, state.activeTabId) {
         val webView = WebNavigationHolder.getWebView(state.activeTabId) ?: return@LaunchedEffect
@@ -358,7 +368,7 @@ fun BrowserScreen(
             }
         }
 
-        if (state.showDownloads) {
+        val downloadsLayer: @Composable () -> Unit = {
             Surface(
                 modifier = Modifier.fillMaxSize(),
                 color = MaterialTheme.colorScheme.background,
@@ -366,7 +376,7 @@ fun BrowserScreen(
                 DownloadsScreen(
                     items = downloadItems,
                     highlightVideoUrl = state.downloadsHighlightVideoUrl,
-                    systemBackEnabled = state.videoUrl == null,
+                    systemBackEnabled = state.downloadsAboveViewer || state.videoUrl == null,
                     onBack = viewModel::dismissOverlay,
                     onOpenFile = viewModel::playLocalDownload,
                     onOpenFolder = viewModel::openDownloadFolder,
@@ -377,6 +387,10 @@ fun BrowserScreen(
             }
         }
 
+        if (state.showDownloads && !state.downloadsAboveViewer) {
+            downloadsLayer()
+        }
+
         if (state.showBookmarks) {
             Surface(
                 modifier = Modifier.fillMaxSize(),
@@ -385,7 +399,7 @@ fun BrowserScreen(
                 BookmarksScreen(
                     bookmarks = bookmarks,
                     onBack = viewModel::dismissOverlay,
-                    onOpenUrl = viewModel::openUrl,
+                    onOpenUrl = viewModel::openUrlFromBookmarks,
                     onRenameBookmark = viewModel::renameBookmark,
                     onDeleteBookmarks = viewModel::deleteBookmarks,
                     onImportHtml = viewModel::importBookmarksFromHtml,
@@ -404,7 +418,8 @@ fun BrowserScreen(
                         UrlListEntry(title = h.title, url = h.url, key = h.id)
                     },
                     onBack = viewModel::dismissOverlay,
-                    onOpenUrl = viewModel::openUrl,
+                    onOpenUrl = viewModel::openUrlFromHistory,
+                    onClearAll = viewModel::clearAllHistory,
                 )
             }
         }
@@ -457,18 +472,22 @@ fun BrowserScreen(
                 referer = state.videoReferer,
                 cookieHeader = playbackCookies,
                 playbackCacheEnabled = state.videoPlaybackCacheEnabled,
+                suspended = state.showDownloads && state.downloadsAboveViewer,
                 onDismiss = viewModel::dismissVideo,
                 onSelectVideo = viewModel::selectVideoInPlayer,
                 onPrevious = viewModel::playPreviousVideo,
                 onNext = viewModel::playNextVideo,
                 onDownloadVideo = { viewModel.requestVideoDownload(it, state.videoReferer) },
                 onOpenDownloads = { videoUrl ->
-                    viewModel.dismissVideo()
                     viewModel.showDownloads(videoUrl)
                 },
                 downloadButtonUi = { url -> downloadItems.toPlayerDownloadButtonUi(url) },
             )
             BackHandler { viewModel.dismissVideo() }
+        }
+
+        if (state.showDownloads && state.downloadsAboveViewer) {
+            downloadsLayer()
         }
 
         if (snackbar.currentSnackbarData != null) {

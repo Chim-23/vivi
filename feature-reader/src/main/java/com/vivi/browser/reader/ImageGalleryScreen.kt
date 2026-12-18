@@ -1,14 +1,28 @@
-package com.vivi.browser.reader
+﻿package com.vivi.browser.reader
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.runtime.Stable
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
+import kotlin.math.max
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,6 +39,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -36,11 +51,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -56,7 +71,7 @@ import coil.request.ImageRequest
 import com.vivi.browser.design.ViviSpacing
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class, ExperimentalComposeUiApi::class)
 @Composable
 fun ImageGalleryScreen(
     gallery: ImageGalleryState,
@@ -69,11 +84,13 @@ fun ImageGalleryScreen(
         pageCount = { images.size },
     )
     var showGridSheet by remember { mutableStateOf(false) }
+    val gridSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
-    val pageScales = remember { mutableStateMapOf<Int, Float>() }
+    val zoomStates = remember(images) { List(images.size) { GalleryZoomState() } }
+    val currentZoom = zoomStates.getOrNull(pagerState.currentPage)
+    val zoomed = (currentZoom?.scale ?: 1f) > 1.01f
 
-    val currentScale = pageScales[pagerState.currentPage] ?: 1f
-    val pagerScrollEnabled = currentScale <= 1.02f
+    val currentImage = images.getOrElse(pagerState.currentPage) { images.first() }
 
     BackHandler(onBack = onBack)
 
@@ -85,16 +102,13 @@ fun ImageGalleryScreen(
         HorizontalPager(
             state = pagerState,
             modifier = Modifier.fillMaxSize(),
-            userScrollEnabled = pagerScrollEnabled,
+            userScrollEnabled = !zoomed,
+            beyondBoundsPageCount = 1,
         ) { page ->
             GalleryZoomPage(
                 image = images[page],
                 referer = gallery.sourceUrl,
-                pageKey = page,
-                currentPage = pagerState.currentPage,
-                onScaleChanged = { scale ->
-                    pageScales[page] = scale
-                },
+                zoom = zoomStates[page],
             )
         }
 
@@ -121,14 +135,14 @@ fun ImageGalleryScreen(
                     .weight(1f)
                     .padding(horizontal = ViviSpacing.sm),
             )
-            IconButton(onClick = {
-                images.getOrNull(pagerState.currentPage)?.url?.let(onDownloadImage)
-            }) {
-                Icon(
-                    Icons.Filled.Download,
-                    contentDescription = "下载图片",
-                    tint = Color.White,
-                )
+            if (gallery.allowDownload) {
+                IconButton(onClick = { onDownloadImage(currentImage.url) }) {
+                    Icon(
+                        Icons.Filled.Download,
+                        contentDescription = "下载图片",
+                        tint = Color.White,
+                    )
+                }
             }
             IconButton(onClick = { showGridSheet = true }) {
                 Icon(
@@ -139,10 +153,9 @@ fun ImageGalleryScreen(
             }
         }
 
-        val alt = images.getOrNull(pagerState.currentPage)?.alt
-        if (!alt.isNullOrBlank()) {
+        if (currentImage.alt.isNotBlank()) {
             Text(
-                text = alt,
+                text = currentImage.alt,
                 color = Color.White.copy(alpha = 0.85f),
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier
@@ -153,9 +166,16 @@ fun ImageGalleryScreen(
         }
     }
 
+    LaunchedEffect(pagerState.settledPage) {
+        zoomStates.forEachIndexed { index, z ->
+            if (index != pagerState.settledPage) z.reset()
+        }
+    }
+
     if (showGridSheet) {
         ModalBottomSheet(
             onDismissRequest = { showGridSheet = false },
+            sheetState = gridSheetState,
             containerColor = MaterialTheme.colorScheme.surface,
         ) {
             Text(
@@ -185,13 +205,17 @@ fun ImageGalleryScreen(
                             .clip(RoundedCornerShape(8.dp))
                             .then(borderMod)
                             .clickable {
+                                // 直接跳页：animateScrollToPage 会逐页滑过并加载中间所有大图，导致卡顿
                                 scope.launch {
-                                    pagerState.animateScrollToPage(index)
-                                    showGridSheet = false
+                                    pagerState.scrollToPage(index)
+                                    gridSheetState.hide()
+                                }.invokeOnCompletion {
+                                    if (!gridSheetState.isVisible) showGridSheet = false
                                 }
                             },
                     ) {
                         SubcomposeAsyncImage(
+                            imageLoader = GalleryImageLoader.get(LocalContext.current),
                             model = ImageRequest.Builder(LocalContext.current)
                                 .data(image.url)
                                 .apply {
@@ -217,62 +241,130 @@ fun ImageGalleryScreen(
     }
 }
 
+private const val MIN_PINCH_SCALE = 0.5f
+private const val MAX_SCALE = 5f
+private const val DOUBLE_TAP_SCALE = 2.5f
+
+@Stable
+private class GalleryZoomState {
+    var scale by mutableFloatStateOf(1f)
+        private set
+    var offset by mutableStateOf(Offset.Zero)
+        private set
+    var bounds: IntSize = IntSize.Zero
+
+    fun reset() {
+        scale = 1f
+        offset = Offset.Zero
+    }
+
+    private fun clampOffset(s: Float, o: Offset): Offset {
+        val maxX = max(0f, bounds.width * (s - 1f) / 2f)
+        val maxY = max(0f, bounds.height * (s - 1f) / 2f)
+        return Offset(o.x.coerceIn(-maxX, maxX), o.y.coerceIn(-maxY, maxY))
+    }
+
+    /** 以双指中心为锚点缩放，保证手指下的像素不漂移。 */
+    fun transform(centroid: Offset, pan: Offset, zoomChange: Float) {
+        val newScale = (scale * zoomChange).coerceIn(MIN_PINCH_SCALE, MAX_SCALE)
+        val actualZoom = newScale / scale
+        val c = centroid - Offset(bounds.width / 2f, bounds.height / 2f)
+        val newOffset = c - (c - offset) * actualZoom + pan
+        scale = newScale
+        offset = clampOffset(newScale, newOffset)
+    }
+
+    fun pan(delta: Offset) {
+        offset = clampOffset(scale, offset + delta)
+    }
+
+    fun doubleTapTarget(tap: Offset): Pair<Float, Offset> {
+        if (scale > 1.01f) return 1f to Offset.Zero
+        val c = tap - Offset(bounds.width / 2f, bounds.height / 2f)
+        return DOUBLE_TAP_SCALE to clampOffset(DOUBLE_TAP_SCALE, c * (1f - DOUBLE_TAP_SCALE))
+    }
+
+    suspend fun animateTo(targetScale: Float, targetOffset: Offset) {
+        val startScale = scale
+        val startOffset = offset
+        val endOffset = clampOffset(targetScale, targetOffset)
+        animate(0f, 1f, animationSpec = tween(220)) { f, _ ->
+            scale = startScale + (targetScale - startScale) * f
+            offset = startOffset + (endOffset - startOffset) * f
+        }
+    }
+}
+
 @Composable
 private fun GalleryZoomPage(
     image: GalleryImage,
     referer: String,
-    pageKey: Int,
-    currentPage: Int,
-    onScaleChanged: (Float) -> Unit,
+    zoom: GalleryZoomState,
 ) {
-    var scale by remember(pageKey) { mutableFloatStateOf(1f) }
-    var offset by remember(pageKey) { mutableStateOf(Offset.Zero) }
-
-    LaunchedEffect(scale) {
-        onScaleChanged(scale)
-    }
-
-    LaunchedEffect(currentPage) {
-        if (currentPage != pageKey) {
-            scale = 1f
-            offset = Offset.Zero
+    val scope = rememberCoroutineScope()
+    val imageRequest = ImageRequest.Builder(LocalContext.current)
+        .data(image.url)
+        .apply {
+            if (referer.isNotBlank()) {
+                addHeader("Referer", referer)
+            }
         }
-    }
+        .crossfade(true)
+        .build()
 
     Box(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .clipToBounds()
+            .onSizeChanged { zoom.bounds = it }
+            .pointerInput(zoom) {
+                detectTapGestures(
+                    onDoubleTap = { pos ->
+                        val (s, o) = zoom.doubleTapTarget(pos)
+                        scope.launch { zoom.animateTo(s, o) }
+                    },
+                )
+            }
+            .pointerInput(zoom) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    var multiTouch = false
+                    do {
+                        val event = awaitPointerEvent()
+                        val pressed = event.changes.count { it.pressed }
+                        if (pressed >= 2) {
+                            multiTouch = true
+                            zoom.transform(
+                                centroid = event.calculateCentroid(useCurrent = true),
+                                pan = event.calculatePan(),
+                                zoomChange = event.calculateZoom(),
+                            )
+                            event.changes.forEach { if (it.positionChanged()) it.consume() }
+                        } else if (zoom.scale > 1.01f || multiTouch) {
+                            // 未放大时单指不消费，交给 HorizontalPager 翻页
+                            if (zoom.scale > 1.01f) zoom.pan(event.calculatePan())
+                            event.changes.forEach { if (it.positionChanged()) it.consume() }
+                        }
+                    } while (event.changes.any { it.pressed })
+                    if (zoom.scale < 1f) {
+                        scope.launch { zoom.animateTo(1f, Offset.Zero) }
+                    }
+                }
+            },
         contentAlignment = Alignment.Center,
     ) {
         SubcomposeAsyncImage(
-            model = ImageRequest.Builder(LocalContext.current)
-                .data(image.url)
-                .apply {
-                    if (referer.isNotBlank()) {
-                        addHeader("Referer", referer)
-                    }
-                }
-                .crossfade(true)
-                .build(),
+            model = imageRequest,
+            imageLoader = GalleryImageLoader.get(LocalContext.current),
             contentDescription = image.alt,
             contentScale = ContentScale.Fit,
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(pageKey) {
-                    detectTransformGestures { _, pan, zoom, _ ->
-                        val newScale = (scale * zoom).coerceIn(1f, 5f)
-                        scale = newScale
-                        if (newScale > 1f) {
-                            offset += pan
-                        } else {
-                            offset = Offset.Zero
-                        }
-                    }
-                }
                 .graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
-                    translationX = offset.x
-                    translationY = offset.y
+                    scaleX = zoom.scale
+                    scaleY = zoom.scale
+                    translationX = zoom.offset.x
+                    translationY = zoom.offset.y
                 },
             loading = {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

@@ -24,6 +24,8 @@ dependencies {
     implementation(libs.compose.ui)
     implementation("androidx.compose.foundation:foundation")
     implementation(libs.coil.compose)
+    implementation(libs.coil.gif)
+    implementation(libs.coil.svg)
     implementation(libs.compose.material3)
     implementation(libs.compose.material.icons)
     implementation(libs.compose.ui.tooling.preview)

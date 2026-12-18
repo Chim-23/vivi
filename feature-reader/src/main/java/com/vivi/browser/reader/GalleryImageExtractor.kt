@@ -16,13 +16,40 @@ data class ImageGalleryState(
     val images: List<GalleryImage>,
     val sourceUrl: String,
     val initialIndex: Int = 0,
+    val allowDownload: Boolean = true,
 )
 
 object GalleryImageExtractor {
 
+    /**
+     * 整词匹配广告/装饰图关键词；仍检测完整图片地址。
+     * 用非字母数字作边界，避免 uploads/header/shared 等误杀。
+     */
     private val adHintRegex = Regex(
-        """(ad[sx]?|banner|sponsor|promo|tracking|pixel|sprite|logo|icon|avatar|emoji|favicon|badge|qr|spinner|loading|btn|button|share|social)""",
+        """(?:^|[^a-z0-9])(?:ads?|banners?|sponsor|promo|tracking|pixel|sprite|logos?|icons?|avatars?|emoji|favicon|badge|qr(?:code)?|spinner|loading|btns?|buttons?|share|social)(?:[^a-z0-9]|$)""",
         RegexOption.IGNORE_CASE,
+    )
+
+    private val placeholderUrlRegex = Regex(
+        """(?:^data:)|(?:1x1|spacer|blank|transparent|placeholder|loading\.gif|ajax-loader)""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private val lazyAttrNames = listOf(
+        "data-src",
+        "data-original",
+        "data-lazy-src",
+        "data-lazy",
+        "data-url",
+        "data-echo",
+        "data-actualsrc",
+        "data-actual-src",
+        "data-big",
+        "data-large",
+        "data-src-retina",
+        "zoomfile",
+        "file",
+        "data-zoom-image",
     )
 
     fun fromJson(json: String): List<GalleryImage> {
@@ -34,6 +61,7 @@ object GalleryImageExtractor {
                     val o = array.optJSONObject(i) ?: continue
                     val url = o.optString("url").trim()
                     if (url.isBlank() || !url.startsWith("http", ignoreCase = true)) continue
+                    if (placeholderUrlRegex.containsMatchIn(url)) continue
                     add(
                         GalleryImage(
                             url = url,
@@ -51,91 +79,244 @@ object GalleryImageExtractor {
 
     fun fromArticleHtml(pageHtml: String, pageUrl: String): List<GalleryImage> {
         val doc = Jsoup.parse(pageHtml, pageUrl)
-        val root: Element = doc.selectFirst("article") ?: doc.selectFirst("main") ?: doc.body()
+        val root = pickBestRoot(doc.body() ?: return emptyList(), pageUrl)
         val seen = LinkedHashSet<String>()
         val out = mutableListOf<GalleryImage>()
+
+        fun addImage(url: String, width: Int = 0, height: Int = 0, alt: String = "", hintBlob: String = "") {
+            if (url in seen || !isLikelyContentImage(url, hintBlob, width, height)) return
+            seen += url
+            out += GalleryImage(url = url, width = width, height = height, alt = alt)
+        }
+
         root.select("img").forEach { img ->
             val src = resolveImgSrc(img, pageUrl) ?: return@forEach
-            if (src in seen || !isLikelyContentImage(src, img)) return@forEach
-            seen += src
             val w = img.attr("width").toIntOrNull() ?: 0
             val h = img.attr("height").toIntOrNull() ?: 0
-            out += GalleryImage(url = src, width = w, height = h, alt = img.attr("alt"))
+            addImage(src, w, h, img.attr("alt"), elementHintBlob(img))
         }
+
+        root.select("picture source[srcset], source[srcset]").forEach { source ->
+            srcFromSrcset(source.attr("srcset"), pageUrl).forEach { url ->
+                addImage(url, hintBlob = elementHintBlob(source))
+            }
+        }
+
+        root.select("[style*=background]").forEach { el ->
+            extractBackgroundUrls(el.attr("style"), pageUrl).forEach { url ->
+                addImage(url, hintBlob = elementHintBlob(el))
+            }
+        }
+
         return out
     }
 
+    private fun pickBestRoot(body: Element, pageUrl: String): Element {
+        val selectors = listOf(
+            "article",
+            "main",
+            "[role=main]",
+            ".article",
+            ".post",
+            ".content",
+            ".entry-content",
+            ".post-content",
+            ".article-content",
+            "#content",
+            "#article",
+            "#main",
+        )
+        var best: Element? = null
+        var bestCount = 0
+        for (sel in selectors) {
+            body.select(sel).forEach { el ->
+                val count = el.select("img").count { resolveImgSrc(it, pageUrl) != null }
+                if (count > bestCount) {
+                    bestCount = count
+                    best = el
+                }
+            }
+        }
+        return if (bestCount >= 2) best!! else body
+    }
+
     private fun resolveImgSrc(img: Element, baseUrl: String): String? {
-        val candidates = listOf(
-            img.attr("abs:src"),
-            img.attr("abs:data-src"),
-            img.attr("abs:data-original"),
-            img.attr("abs:data-lazy-src"),
-        ) + srcFromSrcset(img.attr("srcset"), baseUrl)
-        return candidates.firstOrNull { it.isNotBlank() && it.startsWith("http", ignoreCase = true) }
+        val candidates = buildList {
+            for (name in lazyAttrNames) {
+                val raw = img.attr(name).ifBlank { null } ?: continue
+                add(absUrl(raw, baseUrl))
+                if (raw.contains(',')) {
+                    addAll(srcFromSrcset(raw, baseUrl))
+                }
+            }
+            addAll(srcFromSrcset(img.attr("srcset"), baseUrl))
+            addAll(srcFromSrcset(img.attr("data-srcset"), baseUrl))
+            add(img.attr("abs:src").ifBlank { absUrl(img.attr("src"), baseUrl) })
+        }
+        return candidates.firstOrNull { url ->
+            url.isNotBlank() &&
+                url.startsWith("http", ignoreCase = true) &&
+                !placeholderUrlRegex.containsMatchIn(url)
+        }
+    }
+
+    private fun absUrl(raw: String, baseUrl: String): String {
+        val src = raw.trim()
+        if (src.isBlank()) return ""
+        if (src.startsWith("http", ignoreCase = true)) return src
+        if (baseUrl.isBlank()) return ""
+        return runCatching { URI(baseUrl).resolve(src).toString() }.getOrDefault("")
     }
 
     private fun srcFromSrcset(srcset: String, baseUrl: String): List<String> {
         if (srcset.isBlank()) return emptyList()
-        val last = srcset.split(',').lastOrNull()?.trim()?.split(Regex("\\s+"))?.firstOrNull()
+        val last = srcset.split(',')
+            .map { it.trim().split(Regex("\\s+")).firstOrNull().orEmpty() }
+            .lastOrNull { it.isNotBlank() }
             ?: return emptyList()
-        return listOfNotNull(
-            runCatching { URI(baseUrl).resolve(last).toString() }.getOrNull(),
-        )
+        val resolved = absUrl(last, baseUrl)
+        return if (resolved.isBlank()) emptyList() else listOf(resolved)
     }
 
-    private fun isLikelyContentImage(url: String, img: Element): Boolean {
+    private fun extractBackgroundUrls(style: String, baseUrl: String): List<String> {
+        if (style.isBlank()) return emptyList()
+        val re = Regex("""url\(\s*['"]?([^'")]+)['"]?\s*\)""", RegexOption.IGNORE_CASE)
+        return re.findAll(style).mapNotNull { match ->
+            absUrl(match.groupValues[1], baseUrl).takeIf {
+                it.startsWith("http", ignoreCase = true) && !placeholderUrlRegex.containsMatchIn(it)
+            }
+        }.toList()
+    }
+
+    private fun elementHintBlob(el: Element): String = buildString {
+        append(el.className()).append(' ')
+        append(el.id()).append(' ')
+        append(el.attr("alt")).append(' ')
+        append(el.parent()?.className().orEmpty()).append(' ')
+        append(el.parent()?.id().orEmpty())
+    }
+
+    private fun isLikelyContentImage(url: String, hintBlob: String, width: Int, height: Int): Boolean {
         if (adHintRegex.containsMatchIn(url)) return false
-        val blob = buildString {
-            append(img.className()).append(' ')
-            append(img.id()).append(' ')
-            append(img.attr("alt")).append(' ')
-            append(img.parent()?.className().orEmpty()).append(' ')
-            append(img.parent()?.id().orEmpty())
-        }
-        if (adHintRegex.containsMatchIn(blob)) return false
-        val w = img.attr("width").toIntOrNull() ?: 0
-        val h = img.attr("height").toIntOrNull() ?: 0
-        if (w in 1..79 || h in 1..79) return false
+        if (hintBlob.isNotBlank() && adHintRegex.containsMatchIn(hintBlob)) return false
+        if (width in 1..79 || height in 1..79) return false
         return true
     }
 
     const val EXTRACT_JS = """
         (function(){
-          var article = document.querySelector('article');
-          var main = document.querySelector('main');
-          var root = article || main || document.body;
-          if (!root) return '[]';
-          var adRe = /(ad[sx]?|banner|sponsor|promo|tracking|pixel|sprite|logo|icon|avatar|emoji|favicon|badge|qr|spinner|loading|btn|button|share|social)/i;
+          var adRe = /(?:^|[^a-z0-9])(?:ads?|banners?|sponsor|promo|tracking|pixel|sprite|logos?|icons?|avatars?|emoji|favicon|badge|qr(?:code)?|spinner|loading|btns?|buttons?|share|social)(?:[^a-z0-9]|$)/i;
+          var placeholderRe = /(?:^data:)|(?:1x1|spacer|blank|transparent|placeholder|loading\.gif|ajax-loader)/i;
+          var lazyAttrs = [
+            'data-src','data-original','data-lazy-src','data-lazy','data-url','data-echo',
+            'data-actualsrc','data-actual-src','data-big','data-large','data-src-retina',
+            'zoomfile','file','data-zoom-image'
+          ];
           var minSide = 80;
           var seen = {};
           var out = [];
+
           function absUrl(src) {
+            if (!src) return '';
             try { return new URL(src, location.href).href; } catch (e) { return ''; }
           }
           function fromSrcset(ss) {
             if (!ss) return '';
             var parts = ss.split(',');
-            var last = parts[parts.length - 1].trim().split(/\s+/)[0];
+            var last = '';
+            for (var i = 0; i < parts.length; i++) {
+              var u = parts[i].trim().split(/\s+/)[0];
+              if (u) last = u;
+            }
             return last || '';
           }
-          function consider(img) {
-            var src = img.currentSrc || img.src || img.getAttribute('data-src') || img.getAttribute('data-original') || img.getAttribute('data-lazy-src');
-            if (!src) src = fromSrcset(img.getAttribute('srcset'));
-            src = absUrl(src);
-            if (!src || seen[src] || !/^https?:/i.test(src)) return;
+          function usable(url) {
+            return !!url && /^https?:/i.test(url) && !placeholderRe.test(url);
+          }
+          function pickRoot() {
+            var selectors = [
+              'article','main','[role="main"]','.article','.post','.content',
+              '.entry-content','.post-content','.article-content','#content','#article','#main'
+            ];
+            var best = null;
+            var bestCount = 0;
+            for (var s = 0; s < selectors.length; s++) {
+              var nodes = document.querySelectorAll(selectors[s]);
+              for (var n = 0; n < nodes.length; n++) {
+                var imgs = nodes[n].querySelectorAll('img');
+                var count = 0;
+                for (var i = 0; i < imgs.length; i++) {
+                  if (resolveImg(imgs[i])) count++;
+                }
+                if (count > bestCount) {
+                  bestCount = count;
+                  best = nodes[n];
+                }
+              }
+            }
+            return bestCount >= 2 ? best : document.body;
+          }
+          function resolveImg(img) {
+            var candidates = [];
+            for (var i = 0; i < lazyAttrs.length; i++) {
+              var v = img.getAttribute(lazyAttrs[i]);
+              if (v) {
+                candidates.push(absUrl(v));
+                if (v.indexOf(',') >= 0) candidates.push(absUrl(fromSrcset(v)));
+              }
+            }
+            var srcset = fromSrcset(img.getAttribute('srcset') || img.getAttribute('data-srcset'));
+            if (srcset) candidates.push(absUrl(srcset));
+            if (img.currentSrc) candidates.push(absUrl(img.currentSrc));
+            if (img.src) candidates.push(absUrl(img.src));
+            for (var c = 0; c < candidates.length; c++) {
+              if (usable(candidates[c])) return candidates[c];
+            }
+            return '';
+          }
+          function hintBlob(el) {
+            var blob = (el.className || '') + ' ' + (el.id || '') + ' ' + (el.getAttribute('alt') || '');
+            if (el.parentElement) {
+              blob += ' ' + (el.parentElement.className || '') + ' ' + (el.parentElement.id || '');
+            }
+            return blob;
+          }
+          function considerUrl(url, w, h, alt, blob) {
+            if (!usable(url) || seen[url]) return;
+            w = w || 0;
+            h = h || 0;
+            if (w > 0 && h > 0 && (w < minSide || h < minSide)) return;
+            if (adRe.test(url) || adRe.test(blob || '')) return;
+            seen[url] = true;
+            out.push({ url: url, w: w, h: h, alt: alt || '' });
+          }
+          function considerImg(img) {
+            var src = resolveImg(img);
+            if (!src) return;
             var w = img.naturalWidth || parseInt(img.getAttribute('width'), 10) || 0;
             var h = img.naturalHeight || parseInt(img.getAttribute('height'), 10) || 0;
-            if (w > 0 && h > 0 && (w < minSide || h < minSide)) return;
-            var blob = (img.className || '') + ' ' + (img.id || '') + ' ' + (img.alt || '');
-            if (img.parentElement) {
-              blob += ' ' + (img.parentElement.className || '') + ' ' + (img.parentElement.id || '');
-            }
-            if (adRe.test(src) || adRe.test(blob)) return;
-            seen[src] = true;
-            out.push({ url: src, w: w, h: h, alt: img.alt || '' });
+            considerUrl(src, w, h, img.alt || '', hintBlob(img));
           }
-          root.querySelectorAll('img').forEach(consider);
+          function considerBackground(el) {
+            var style = el.getAttribute('style') || '';
+            if (!/background/i.test(style)) return;
+            var re = /url\(\s*['"]?([^'")]+)['"]?\s*\)/ig;
+            var m;
+            while ((m = re.exec(style))) {
+              considerUrl(absUrl(m[1]), 0, 0, '', hintBlob(el));
+            }
+          }
+          function considerSource(source) {
+            var ss = fromSrcset(source.getAttribute('srcset') || '');
+            if (!ss) return;
+            considerUrl(absUrl(ss), 0, 0, '', hintBlob(source));
+          }
+
+          var root = pickRoot();
+          if (!root) return '[]';
+          root.querySelectorAll('img').forEach(considerImg);
+          root.querySelectorAll('picture source[srcset], source[srcset]').forEach(considerSource);
+          root.querySelectorAll('[style*="background"]').forEach(considerBackground);
           return JSON.stringify(out);
         })();
     """

@@ -83,6 +83,8 @@ fun NativePlayerScreen(
     referer: String?,
     cookieHeader: String?,
     playbackCacheEnabled: Boolean = true,
+    /** 被下载页等全屏页覆盖：暂停播放并让出横屏/沉浸状态 */
+    suspended: Boolean = false,
     onDismiss: () -> Unit,
     onSelectVideo: (String) -> Unit,
     @Suppress("UNUSED_PARAMETER") onPrevious: () -> Unit,
@@ -103,8 +105,10 @@ fun NativePlayerScreen(
         if (!controlsVisible) showPlaylist = false
     }
 
-    VideoPlaybackOrientationEffect()
-    VideoPlaybackImmersiveEffect()
+    if (!suspended) {
+        VideoPlaybackOrientationEffect()
+        VideoPlaybackImmersiveEffect()
+    }
 
     val isRemoteMedia = videoUrl.startsWith("http://") || videoUrl.startsWith("https://")
     val effectivePlaybackCache = playbackCacheEnabled && isRemoteMedia
@@ -209,6 +213,17 @@ fun NativePlayerScreen(
 
     DisposableEffect(player) {
         onDispose { player.release() }
+    }
+
+    var resumeAfterSuspend by remember { mutableStateOf(false) }
+    LaunchedEffect(suspended) {
+        if (suspended) {
+            resumeAfterSuspend = player.playWhenReady
+            player.pause()
+        } else if (resumeAfterSuspend) {
+            resumeAfterSuspend = false
+            player.play()
+        }
     }
 
     val chromeVisible = controlsVisible

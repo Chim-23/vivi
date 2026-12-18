@@ -18,6 +18,7 @@ import com.vivi.browser.download.ImageUrls
 import com.vivi.browser.download.VideoUrls
 import com.vivi.browser.inject.InjectPipeline
 import com.vivi.browser.reader.ArticleContent
+import com.vivi.browser.reader.GalleryImage
 import com.vivi.browser.reader.ImageGalleryState
 import com.vivi.browser.web.BrowserTab
 import com.vivi.browser.web.HomePageModes
@@ -104,9 +105,18 @@ data class BrowserUiState(
     val videoDownloadNamePrompt: VideoDownloadNamePrompt? = null,
     val imageDownloadPrompt: ImageDownloadPrompt? = null,
     val imageDownloadNamePrompt: ImageDownloadNamePrompt? = null,
+    /** 从书签/历史打开网页后，手势/系统返回应先回到对应列表 */
+    val returnOverlayOnWebBack: ReturnOverlayOnWebBack? = null,
+    /** 下载页叠在看图/播放器/阅读模式之上打开，返回时回到它们 */
+    val downloadsAboveViewer: Boolean = false,
 ) {
     val activeTab: BrowserTab?
         get() = tabs.find { it.id == activeTabId } ?: tabs.firstOrNull()
+}
+
+enum class ReturnOverlayOnWebBack {
+    Bookmarks,
+    History,
 }
 
 fun BrowserTab.playableVideos(): List<DetectedVideo> =
@@ -162,9 +172,11 @@ class BrowserViewModel @Inject constructor(
     private val omnibox = MutableStateFlow(bootTab.url.omniboxDisplayUrl())
     private val chromeVisible = MutableStateFlow(true)
     private val overlay = MutableStateFlow(Overlay.None)
+    private val returnOverlayOnWebBack = MutableStateFlow<ReturnOverlayOnWebBack?>(null)
     private val reader = MutableStateFlow<Pair<ArticleContent, String>?>(null)
     private val imageGallery = MutableStateFlow<ImageGalleryState?>(null)
     private val video = MutableStateFlow<VideoPlaybackState?>(null)
+    private val downloadsAboveViewer = MutableStateFlow(false)
 
     data class BriefMessage(
         val text: String,
@@ -313,11 +325,18 @@ class BrowserViewModel @Inject constructor(
     }
 
     private val coreState = combine(
-        combine(tabsFlow, activeId, omnibox, chromeVisible, overlay) { tabs, aid, ob, chrome, ov ->
-            Quint(tabs, aid, ob, chrome, ov)
+        combine(tabsFlow, activeId, omnibox, chromeVisible, overlay, returnOverlayOnWebBack) { arr ->
+            @Suppress("UNCHECKED_CAST")
+            val tabs = arr[0] as List<BrowserTab>
+            val aid = arr[1] as String
+            val ob = arr[2] as String
+            val chrome = arr[3] as Boolean
+            val ov = arr[4] as Overlay
+            val returnOv = arr[5] as ReturnOverlayOnWebBack?
+            Sext(tabs, aid, ob, chrome, ov, returnOv)
         },
-        combine(reader, video, imageGallery) { art, vid, gallery ->
-            Triple(art, vid, gallery)
+        combine(reader, video, imageGallery, downloadsAboveViewer) { art, vid, gallery, dlAbove ->
+            Quad(art, vid, gallery, dlAbove)
         },
     ) { q, avg ->
         CoreSnapshot(
@@ -326,18 +345,21 @@ class BrowserViewModel @Inject constructor(
             omnibox = q.ob,
             chromeVisible = q.chrome,
             overlay = q.ov,
+            returnOverlayOnWebBack = q.returnOv,
             reader = avg.first,
             video = avg.second,
             imageGallery = avg.third,
+            downloadsAboveViewer = avg.fourth,
         )
     }
 
-    private data class Quint<A, B, C, D, E>(
+    private data class Sext<A, B, C, D, E, F>(
         val tabs: A,
         val aid: B,
         val ob: C,
         val chrome: D,
         val ov: E,
+        val returnOv: F,
     )
 
     private val prefsFlow = combine(
@@ -469,6 +491,8 @@ class BrowserViewModel @Inject constructor(
             imageDownloadPrompt = overlayUi.imageDownloadPrompt,
             imageDownloadNamePrompt = overlayUi.imageDownloadNamePrompt,
             downloadsHighlightVideoUrl = overlayUi.downloadsHighlightVideoUrl,
+            returnOverlayOnWebBack = core.returnOverlayOnWebBack,
+            downloadsAboveViewer = core.downloadsAboveViewer,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), BrowserUiState())
 
@@ -530,9 +554,11 @@ class BrowserViewModel @Inject constructor(
         val omnibox: String,
         val chromeVisible: Boolean,
         val overlay: Overlay,
+        val returnOverlayOnWebBack: ReturnOverlayOnWebBack?,
         val reader: Pair<ArticleContent, String>?,
         val video: VideoPlaybackState?,
         val imageGallery: ImageGalleryState?,
+        val downloadsAboveViewer: Boolean,
     )
 
     init {
@@ -577,7 +603,10 @@ class BrowserViewModel @Inject constructor(
         omniboxDismissFocusNonce.update { it + 1L }
     }
 
-    fun navigateFromOmnibox() {
+    fun navigateFromOmnibox(clearReturnOverlay: Boolean = true) {
+        if (clearReturnOverlay) {
+            returnOverlayOnWebBack.value = null
+        }
         val raw = omnibox.value.trim()
         if (raw.isEmpty()) return
         requestOmniboxDismissFocus()
@@ -752,6 +781,8 @@ class BrowserViewModel @Inject constructor(
             }
         }
         // 直接从视频列表等浮层切到下载页，避免 BottomSheet 与全屏页叠层导致异常
+        downloadsAboveViewer.value =
+            imageGallery.value != null || video.value != null || reader.value != null
         overlay.value = Overlay.Downloads
         requestOmniboxDismissFocus()
     }
@@ -790,6 +821,7 @@ class BrowserViewModel @Inject constructor(
     }
     fun dismissOverlay(clearDownloadHighlight: Boolean = true) {
         overlay.value = Overlay.None
+        downloadsAboveViewer.value = false
         if (clearDownloadHighlight) {
             downloadsHighlightClearJob?.cancel()
             downloadsHighlightVideoUrl.value = null
@@ -799,10 +831,32 @@ class BrowserViewModel @Inject constructor(
     val downloadItems = downloadHelper.observeDownloadItems()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    /** 下载列表：用内置播放器播放已完成的本地文件。 */
+    /** 下载列表：图片用看图模式，视频用内置播放器。 */
     fun playLocalDownload(item: DownloadListItem) {
         if (!item.canOpenFile) {
             notifyBrief("文件尚未就绪")
+            return
+        }
+        if (downloadsAboveViewer.value) {
+            // 从下载页再打开文件时，新查看器要盖在下载页上，先收起下层旧查看器
+            downloadsAboveViewer.value = false
+            imageGallery.value = null
+            video.value = null
+            reader.value = null
+        }
+        if (ImageUrls.isImageFileName(item.fileName)) {
+            val uri = DownloadFileActions.localPlaybackUri(appContext, item.filePath, item.fileName)
+            if (uri == null) {
+                notifyBrief("本地文件不存在")
+                return
+            }
+            openImageGallery(
+                ImageGalleryState(
+                    images = listOf(GalleryImage(url = uri, alt = item.fileName)),
+                    sourceUrl = "",
+                    allowDownload = false,
+                ),
+            )
             return
         }
         val uri = DownloadFileActions.localPlaybackUri(appContext, item.filePath, item.fileName)
@@ -854,7 +908,17 @@ class BrowserViewModel @Inject constructor(
     }
 
     fun navigateBack() {
-        WebNavigationHolder.goBack(activeId.value)
+        val returnTo = returnOverlayOnWebBack.value
+        if (returnTo != null) {
+            returnOverlayOnWebBack.value = null
+            overlay.value = when (returnTo) {
+                ReturnOverlayOnWebBack.Bookmarks -> Overlay.Bookmarks
+                ReturnOverlayOnWebBack.History -> Overlay.History
+            }
+            return
+        }
+        if (WebNavigationHolder.goBack(activeId.value)) return
+        openConfiguredHome()
     }
 
     fun navigateForward() {
@@ -1342,9 +1406,29 @@ class BrowserViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     fun openUrl(url: String) {
+        openUrl(url, returnOverlayOnWebBack = null)
+    }
+
+    fun openUrlFromBookmarks(url: String) {
+        openUrl(url, returnOverlayOnWebBack = ReturnOverlayOnWebBack.Bookmarks)
+    }
+
+    fun openUrlFromHistory(url: String) {
+        openUrl(url, returnOverlayOnWebBack = ReturnOverlayOnWebBack.History)
+    }
+
+    private fun openUrl(url: String, returnOverlayOnWebBack: ReturnOverlayOnWebBack?) {
+        this.returnOverlayOnWebBack.value = returnOverlayOnWebBack
         omnibox.value = url
-        navigateFromOmnibox()
+        navigateFromOmnibox(clearReturnOverlay = false)
         overlay.value = Overlay.None
+    }
+
+    fun clearAllHistory() {
+        viewModelScope.launch {
+            historyDao.clearAll()
+            notifyBrief("已清空浏览历史")
+        }
     }
 
     fun renameBookmark(id: Long, title: String) {
