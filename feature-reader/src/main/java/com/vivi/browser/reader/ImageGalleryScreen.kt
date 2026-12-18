@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -66,6 +67,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImagePainter
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.vivi.browser.design.ViviSpacing
@@ -77,6 +79,7 @@ fun ImageGalleryScreen(
     gallery: ImageGalleryState,
     onBack: () -> Unit,
     onDownloadImage: (String) -> Unit,
+    onIgnoreImage: (GalleryImage, pageIndex: Int, rulesToAdd: Set<String>) -> Unit,
 ) {
     val images = gallery.images
     val pagerState = rememberPagerState(
@@ -91,6 +94,17 @@ fun ImageGalleryScreen(
     val zoomed = (currentZoom?.scale ?: 1f) > 1.01f
 
     val currentImage = images.getOrElse(pagerState.currentPage) { images.first() }
+    var contextMenuExpanded by remember { mutableStateOf(false) }
+    var infoImage by remember { mutableStateOf<GalleryImage?>(null) }
+    var ignoreImage by remember { mutableStateOf<GalleryImage?>(null) }
+    var loadErrorsByUrl by remember(images) { mutableStateOf<Map<String, String>>(emptyMap()) }
+
+    LaunchedEffect(gallery.initialIndex, gallery.images.size) {
+        val target = gallery.initialIndex.coerceIn(0, (images.size - 1).coerceAtLeast(0))
+        if (pagerState.currentPage != target || pagerState.currentPage >= images.size) {
+            pagerState.scrollToPage(target)
+        }
+    }
 
     BackHandler(onBack = onBack)
 
@@ -99,6 +113,21 @@ fun ImageGalleryScreen(
             .fillMaxSize()
             .background(Color.Black),
     ) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .wrapContentSize(),
+        ) {
+            GalleryImageContextMenu(
+                expanded = contextMenuExpanded,
+                allowDownload = gallery.allowDownload,
+                imageUrl = currentImage.url,
+                onDismiss = { contextMenuExpanded = false },
+                onSaveImage = { onDownloadImage(currentImage.url) },
+                onShowInfo = { infoImage = currentImage },
+                onIgnore = { ignoreImage = currentImage },
+            )
+        }
         HorizontalPager(
             state = pagerState,
             modifier = Modifier.fillMaxSize(),
@@ -107,8 +136,18 @@ fun ImageGalleryScreen(
         ) { page ->
             GalleryZoomPage(
                 image = images[page],
-                referer = gallery.sourceUrl,
+                gallery = gallery,
                 zoom = zoomStates[page],
+                onTapClose = if (page == pagerState.currentPage) onBack else null,
+                onLoadError = { message ->
+                    loadErrorsByUrl = loadErrorsByUrl + (images[page].url to message)
+                },
+                onShowInfo = { infoImage = images[page] },
+                onLongPress = {
+                    if (page == pagerState.currentPage) {
+                        contextMenuExpanded = true
+                    }
+                },
             )
         }
 
@@ -166,6 +205,27 @@ fun ImageGalleryScreen(
         }
     }
 
+    infoImage?.let { image ->
+        GalleryImageInfoDialog(
+            image = image,
+            gallery = gallery,
+            loadError = loadErrorsByUrl[image.url],
+            onDismiss = { infoImage = null },
+        )
+    }
+    ignoreImage?.let { image ->
+        val suggestions = remember(image) { GalleryImageFilter.suggestRules(image) }
+        GalleryImageIgnoreDialog(
+            image = image,
+            suggestions = suggestions,
+            onDismiss = { ignoreImage = null },
+            onIgnoreWithRules = { rules ->
+                ignoreImage = null
+                onIgnoreImage(image, pagerState.currentPage, rules)
+            },
+        )
+    }
+
     LaunchedEffect(pagerState.settledPage) {
         zoomStates.forEachIndexed { index, z ->
             if (index != pagerState.settledPage) z.reset()
@@ -192,7 +252,10 @@ fun ImageGalleryScreen(
                 horizontalArrangement = Arrangement.spacedBy(ViviSpacing.sm),
                 verticalArrangement = Arrangement.spacedBy(ViviSpacing.sm),
             ) {
-                itemsIndexed(images, key = { idx, img -> "${idx}_${img.url}" }) { index, image ->
+                itemsIndexed(
+                    images,
+                    key = { _, img -> GalleryImageExtractor.galleryUrlDedupeKey(img.url) },
+                ) { index, image ->
                     val selected = index == pagerState.currentPage
                     val borderMod = if (selected) {
                         Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(8.dp))
@@ -216,15 +279,7 @@ fun ImageGalleryScreen(
                     ) {
                         SubcomposeAsyncImage(
                             imageLoader = GalleryImageLoader.get(LocalContext.current),
-                            model = ImageRequest.Builder(LocalContext.current)
-                                .data(image.url)
-                                .apply {
-                                    if (gallery.sourceUrl.isNotBlank()) {
-                                        addHeader("Referer", gallery.sourceUrl)
-                                    }
-                                }
-                                .crossfade(true)
-                                .build(),
+                            model = buildGalleryImageRequest(LocalContext.current, image.url, gallery),
                             contentDescription = image.alt,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize(),
@@ -232,6 +287,18 @@ fun ImageGalleryScreen(
                                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                     CircularProgressIndicator(modifier = Modifier.padding(12.dp))
                                 }
+                            },
+                            error = {
+                                val err = (painter.state as? AsyncImagePainter.State.Error)
+                                    ?.result?.throwable?.let { it.message ?: it::class.java.simpleName }
+                                GalleryImageLoadErrorPanel(
+                                    image = image,
+                                    gallery = gallery,
+                                    loadError = err,
+                                    onShowInfo = { infoImage = image },
+                                    compact = true,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
                             },
                         )
                     }
@@ -298,19 +365,15 @@ private class GalleryZoomState {
 @Composable
 private fun GalleryZoomPage(
     image: GalleryImage,
-    referer: String,
+    gallery: ImageGalleryState,
     zoom: GalleryZoomState,
+    onTapClose: (() -> Unit)?,
+    onLoadError: (String) -> Unit,
+    onShowInfo: () -> Unit,
+    onLongPress: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val imageRequest = ImageRequest.Builder(LocalContext.current)
-        .data(image.url)
-        .apply {
-            if (referer.isNotBlank()) {
-                addHeader("Referer", referer)
-            }
-        }
-        .crossfade(true)
-        .build()
+    val imageRequest = buildGalleryImageRequest(LocalContext.current, image.url, gallery)
 
     Box(
         modifier = Modifier
@@ -319,6 +382,8 @@ private fun GalleryZoomPage(
             .onSizeChanged { zoom.bounds = it }
             .pointerInput(zoom) {
                 detectTapGestures(
+                    onTap = { onTapClose?.invoke() },
+                    onLongPress = { onLongPress() },
                     onDoubleTap = { pos ->
                         val (s, o) = zoom.doubleTapTarget(pos)
                         scope.launch { zoom.animateTo(s, o) }
@@ -370,6 +435,20 @@ private fun GalleryZoomPage(
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = Color.White)
                 }
+            },
+            error = {
+                val err = (painter.state as? AsyncImagePainter.State.Error)
+                    ?.result?.throwable?.let { it.message ?: it::class.java.simpleName }
+                if (err != null) {
+                    LaunchedEffect(err) { onLoadError(err) }
+                }
+                GalleryImageLoadErrorPanel(
+                    image = image,
+                    gallery = gallery,
+                    loadError = err,
+                    onShowInfo = onShowInfo,
+                    modifier = Modifier.fillMaxSize(),
+                )
             },
         )
     }

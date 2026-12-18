@@ -6,6 +6,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,6 +33,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -56,6 +58,7 @@ fun WelcomeHomeOverlay(
     onRenameBookmark: (Long, String) -> Unit,
     onDeleteBookmark: (Long) -> Unit,
     onHideBookmark: (Long) -> Unit,
+    onDismissOmniboxFocus: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var menuBookmark by remember { mutableStateOf<BookmarkEntity?>(null) }
@@ -97,7 +100,10 @@ fun WelcomeHomeOverlay(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
+            .background(MaterialTheme.colorScheme.background)
+            .pointerInput(Unit) {
+                detectTapGestures(onTap = { onDismissOmniboxFocus() })
+            },
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,

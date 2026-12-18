@@ -31,7 +31,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.ui.window.Popup
@@ -262,7 +261,9 @@ fun BrowserScreen(
         targetValue = if (state.chromeVisible) chromeHeight else 0.dp,
         label = "bottomChromeInset",
     )
+    var omniboxImeLift by remember { mutableStateOf(false) }
     val imeBottom = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
+    val chromeImeBottom = if (omniboxImeLift) imeBottom else 0.dp
 
     Box(modifier = Modifier.fillMaxSize()) {
         Box(
@@ -291,6 +292,7 @@ fun BrowserScreen(
                         onRenameBookmark = viewModel::renameBookmark,
                         onDeleteBookmark = viewModel::deleteBookmark,
                         onHideBookmark = viewModel::hideWelcomeBookmark,
+                        onDismissOmniboxFocus = viewModel::dismissOmniboxFocus,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
@@ -315,7 +317,7 @@ fun BrowserScreen(
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .imePadding()
+                .padding(bottom = chromeImeBottom)
                 .onSizeChanged { size ->
                     chromeHeight = with(density) { size.height.toDp() }
                 },
@@ -331,6 +333,7 @@ fun BrowserScreen(
                 onTabSwitcher = viewModel::showTabSwitcher,
                 onHome = viewModel::openConfiguredHome,
                 omniboxDismissFocusNonce = state.omniboxDismissFocusNonce,
+                onOmniboxFocusChanged = { omniboxImeLift = it },
             )
         }
 
@@ -344,7 +347,7 @@ fun BrowserScreen(
             DraggableVideoFab(
                 visible = showVideoFab,
                 videoCount = videoTab.detectedVideos.size,
-                bottomInsetDp = bottomChromeInset + imeBottom,
+                bottomInsetDp = bottomChromeInset + chromeImeBottom,
                 offsetFromEndDp = state.videoFabOffsetEndDp,
                 offsetFromBottomDp = state.videoFabOffsetBottomDp,
                 onOffsetChange = viewModel::setVideoFabOffset,
@@ -461,6 +464,7 @@ fun BrowserScreen(
                 onDownloadImage = { url ->
                     viewModel.requestImageDownload(url, gallery.sourceUrl)
                 },
+                onIgnoreImage = viewModel::ignoreGalleryImage,
             )
         }
 
@@ -546,7 +550,7 @@ fun BrowserScreen(
                 viewModel.dismissOverlay()
                 val tabId = state.activeTabId
                 val sourceUrl = state.activeTab?.url.orEmpty()
-                ReaderWebViewHolder.extractGalleryImages(tabId) { images ->
+                ReaderWebViewHolder.extractGalleryImages(tabId, state.galleryImageBlockRules) { images ->
                     if (images.isEmpty()) {
                         scope.launch { snackbar.showSnackbar("未找到正文图片") }
                     } else {

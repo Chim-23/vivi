@@ -39,6 +39,7 @@ class UserPreferences(private val context: Context) {
         val customHomeUrl = stringPreferencesKey("custom_home_url")
         val hideVideoResourceBar = booleanPreferencesKey("hide_video_resource_bar")
         val externalUriBlockRules = stringSetPreferencesKey("external_uri_block_rules")
+        val galleryImageBlockRules = stringSetPreferencesKey("gallery_image_block_rules")
         val videoFabOffsetEnd = floatPreferencesKey("video_fab_offset_end_dp")
         val videoFabOffsetBottom = floatPreferencesKey("video_fab_offset_bottom_dp")
         val legacyBlankHomeMigrated = booleanPreferencesKey("legacy_blank_home_migrated_v1")
@@ -83,6 +84,9 @@ class UserPreferences(private val context: Context) {
     }
     val externalUriBlockRules: Flow<Set<String>> = context.dataStore.data.map {
         it[Keys.externalUriBlockRules] ?: emptySet()
+    }
+    val galleryImageBlockRules: Flow<Set<String>> = context.dataStore.data.map {
+        it[Keys.galleryImageBlockRules] ?: emptySet()
     }
     val videoFabOffsetEnd: Flow<Float> = context.dataStore.data.map {
         it[Keys.videoFabOffsetEnd] ?: 0f
@@ -192,6 +196,22 @@ class UserPreferences(private val context: Context) {
         context.dataStore.edit { prefs ->
             val current = prefs[Keys.externalUriBlockRules] ?: emptySet()
             prefs[Keys.externalUriBlockRules] = current - rule
+        }
+    }
+
+    suspend fun addGalleryImageBlockRule(rule: String) {
+        val trimmed = rule.trim()
+        if (trimmed.isBlank()) return
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.galleryImageBlockRules] ?: emptySet()
+            prefs[Keys.galleryImageBlockRules] = current + trimmed
+        }
+    }
+
+    suspend fun removeGalleryImageBlockRule(rule: String) {
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.galleryImageBlockRules] ?: emptySet()
+            prefs[Keys.galleryImageBlockRules] = current - rule
         }
     }
 

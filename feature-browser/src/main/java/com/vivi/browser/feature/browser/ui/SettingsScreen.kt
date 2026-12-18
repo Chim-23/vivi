@@ -134,6 +134,45 @@ fun SettingsScreen(
             }
             item {
                 Spacer(modifier = Modifier.height(ViviSpacing.md))
+                Text("看图过滤规则", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "在看图模式中「忽略」时添加的关键词；识别图片时会跳过地址或说明中包含这些词的图片。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = ViviSpacing.xs),
+                )
+            }
+            if (state.galleryImageBlockRules.isEmpty()) {
+                item {
+                    Text(
+                        "暂无过滤规则",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            } else {
+                state.galleryImageBlockRules.sorted().forEach { rule ->
+                    item(key = "gallery_$rule") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = ViviSpacing.xs),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                rule,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(onClick = { viewModel.removeGalleryImageBlockRule(rule) }) {
+                                Text("删除")
+                            }
+                        }
+                    }
+                }
+            }
+            item {
+                Spacer(modifier = Modifier.height(ViviSpacing.md))
                 Text("App 调起拦截名单", style = MaterialTheme.typography.titleMedium)
                 Text(
                     "在调起确认对话框中可按调起方式或当前网站加入名单；下方可删除。",

@@ -31,6 +31,8 @@ import com.vivi.browser.web.BrowserTab
 import com.vivi.browser.web.ViviWebChromeClient
 import com.vivi.browser.web.ViviWebViewClient
 import com.vivi.browser.web.WebNavigationHolder
+import com.vivi.browser.web.attachImageBridge
+import com.vivi.browser.web.attachImageInteraction
 import com.vivi.browser.web.attachVideoBridge
 import com.vivi.browser.web.configureForBrowsing
 import com.vivi.browser.web.isViviWelcomeUrl
@@ -62,6 +64,8 @@ fun TabWebView(
                     )
                     configureForBrowsing()
                     attachVideoBridge { url, poster -> viewModel.onVideoCandidate(tab.id, url, poster) }
+                    attachImageBridge { url -> viewModel.openWebImageFromPage(url) }
+                    attachImageInteraction { url -> viewModel.openWebImageFromPage(url) }
                     webChromeClient = ViviWebChromeClient(
                         onProgressChanged = { p ->
                             viewModel.updateTabLoadProgress(tab.id, p)
@@ -226,21 +230,74 @@ object ReaderWebViewHolder {
         }
     }
 
-    fun extractGalleryImages(tabId: String, onResult: (List<GalleryImage>) -> Unit) {
+    fun extractGalleryImages(
+        tabId: String,
+        userBlockRules: Set<String>,
+        onResult: (List<GalleryImage>) -> Unit,
+    ) {
+        extractGalleryImagesInternal(tabId, userBlockRules, seedUrl = null, onResult)
+    }
+
+    /** 点击网页图片：在正文扫描结果上合并全页相似图补扫。 */
+    fun extractGalleryImagesForSeed(
+        tabId: String,
+        seedUrl: String,
+        userBlockRules: Set<String>,
+        onResult: (List<GalleryImage>) -> Unit,
+    ) {
+        extractGalleryImagesInternal(tabId, userBlockRules, seedUrl = seedUrl.trim(), onResult)
+    }
+
+    private fun extractGalleryImagesInternal(
+        tabId: String,
+        userBlockRules: Set<String>,
+        seedUrl: String?,
+        onResult: (List<GalleryImage>) -> Unit,
+    ) {
         val wv = map[tabId] ?: return onResult(emptyList())
         if (wv.url?.isViviWelcomeUrl() == true) return onResult(emptyList())
         val pageUrl = wv.url.orEmpty()
-        wv.evaluateJavascript(GalleryImageExtractor.EXTRACT_JS) { json ->
+        val script = GalleryImageExtractor.buildExtractScript(userBlockRules)
+        wv.evaluateJavascript(script) { json ->
             val cleaned = json?.trim()?.decodeJsString().orEmpty()
-            var images = GalleryImageExtractor.fromJson(cleaned)
+            var images = GalleryImageExtractor.fromJson(cleaned, userBlockRules)
             if (images.isEmpty()) {
                 wv.evaluateJavascript("document.documentElement.outerHTML") { html ->
                     val h = html?.decodeJsString().orEmpty()
-                    images = GalleryImageExtractor.fromArticleHtml(h, pageUrl)
-                    onResult(images)
+                    images = GalleryImageExtractor.fromArticleHtml(h, pageUrl, userBlockRules)
+                    finishGalleryExtract(wv, images, seedUrl, userBlockRules, onResult)
                 }
             } else {
-                onResult(images)
+                finishGalleryExtract(wv, images, seedUrl, userBlockRules, onResult)
+            }
+        }
+    }
+
+    private fun finishGalleryExtract(
+        wv: WebView,
+        scanned: List<GalleryImage>,
+        seedUrl: String?,
+        userBlockRules: Set<String>,
+        onResult: (List<GalleryImage>) -> Unit,
+    ) {
+        val seed = seedUrl?.takeIf { it.isNotBlank() }
+        if (seed == null) {
+            onResult(scanned)
+            return
+        }
+        val fullPageScript = GalleryImageExtractor.buildFullPageExtractScript(userBlockRules)
+        wv.evaluateJavascript(fullPageScript) { fullJson ->
+            val fullPage = GalleryImageExtractor.fromJson(
+                fullJson?.trim()?.decodeJsString().orEmpty(),
+                userBlockRules,
+            )
+            val supplementScript = GalleryImageExtractor.buildSeedSupplementScript(seed, userBlockRules)
+            wv.evaluateJavascript(supplementScript) { supplementJson ->
+                val supplement = GalleryImageExtractor.fromJson(
+                    supplementJson?.trim()?.decodeJsString().orEmpty(),
+                    userBlockRules,
+                )
+                onResult(GalleryImageExtractor.mergeGalleryImages(seed, scanned, fullPage, supplement))
             }
         }
     }

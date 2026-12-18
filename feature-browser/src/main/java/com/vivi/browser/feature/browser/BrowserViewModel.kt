@@ -19,6 +19,8 @@ import com.vivi.browser.download.VideoUrls
 import com.vivi.browser.inject.InjectPipeline
 import com.vivi.browser.reader.ArticleContent
 import com.vivi.browser.reader.GalleryImage
+import com.vivi.browser.reader.GalleryImageExtractor
+import com.vivi.browser.reader.GalleryImageFilter
 import com.vivi.browser.reader.ImageGalleryState
 import com.vivi.browser.web.BrowserTab
 import com.vivi.browser.web.HomePageModes
@@ -34,11 +36,12 @@ import android.webkit.WebSettings
 import com.vivi.browser.player.VideoPlaybackCache
 import com.vivi.browser.web.VideoPrecheckStatus
 import com.vivi.browser.web.VideoPrechecker
-import com.vivi.browser.web.WebViewCookies
 import com.vivi.browser.web.VideoUrlKeys
+import com.vivi.browser.feature.browser.ui.ReaderWebViewHolder
 import com.vivi.browser.feature.browser.ui.TabSnapshotCapture
 import com.vivi.browser.feature.browser.ui.TabSnapshotStore
 import com.vivi.browser.web.WebNavigationHolder
+import com.vivi.browser.web.WebViewCookies
 import com.vivi.browser.web.ExternalUriBlockRules
 import com.vivi.browser.web.externalSchemeHint
 import com.vivi.browser.web.isAutoOpenExternalUri
@@ -95,6 +98,7 @@ data class BrowserUiState(
     val homePageMode: String = HomePageModes.WELCOME,
     val customHomeUrl: String = "",
     val externalUriBlockRules: Set<String> = emptySet(),
+    val galleryImageBlockRules: Set<String> = emptySet(),
     val externalUriPrompt: ExternalUriPrompt? = null,
     val omniboxDismissFocusNonce: Long = 0L,
     val hideVideoResourceBar: Boolean = false,
@@ -387,12 +391,13 @@ class BrowserViewModel @Inject constructor(
         combine(
             userPreferences.hideVideoResourceBar,
             userPreferences.externalUriBlockRules,
+            userPreferences.galleryImageBlockRules,
             userPreferences.videoFabOffsetEnd,
             userPreferences.videoFabOffsetBottom,
-        ) { hideVideoBar, uriRules, fabEnd, fabBottom ->
-            Quad(hideVideoBar, uriRules, fabEnd, fabBottom)
+        ) { hideVideoBar, uriRules, galleryRules, fabEnd, fabBottom ->
+            PrefsChromeSnapshot(hideVideoBar, uriRules, galleryRules, fabEnd, fabBottom)
         },
-    ) { (adblock, readerSp, dark), searchPrefs, (homeMode, homeUrl, hideWelcomeTiles), (hideVideoBar, uriRules, fabEnd, fabBottom) ->
+    ) { (adblock, readerSp, dark), searchPrefs, (homeMode, homeUrl, hideWelcomeTiles), chrome ->
         UserPrefsSnapshot(
             adblock = adblock,
             readerSp = readerSp,
@@ -405,12 +410,21 @@ class BrowserViewModel @Inject constructor(
             homePageMode = homeMode,
             customHomeUrl = homeUrl,
             hideWelcomeBookmarkTiles = hideWelcomeTiles,
-            hideVideoResourceBar = hideVideoBar,
-            externalUriBlockRules = uriRules,
-            videoFabOffsetEndDp = fabEnd,
-            videoFabOffsetBottomDp = fabBottom,
+            hideVideoResourceBar = chrome.hideVideoBar,
+            externalUriBlockRules = chrome.uriRules,
+            galleryImageBlockRules = chrome.galleryRules,
+            videoFabOffsetEndDp = chrome.fabEnd,
+            videoFabOffsetBottomDp = chrome.fabBottom,
         )
     }
+
+    private data class PrefsChromeSnapshot(
+        val hideVideoBar: Boolean,
+        val uriRules: Set<String>,
+        val galleryRules: Set<String>,
+        val fabEnd: Float,
+        val fabBottom: Float,
+    )
 
     private val downloadsHighlightVideoUrl = MutableStateFlow<String?>(null)
     private var downloadsHighlightClearJob: Job? = null
@@ -480,6 +494,7 @@ class BrowserViewModel @Inject constructor(
             homePageMode = prefs.homePageMode,
             customHomeUrl = prefs.customHomeUrl,
             externalUriBlockRules = prefs.externalUriBlockRules,
+            galleryImageBlockRules = prefs.galleryImageBlockRules,
             externalUriPrompt = overlayUi.externalUriPrompt,
             omniboxDismissFocusNonce = overlayUi.omniboxDismissNonce,
             hideVideoResourceBar = prefs.hideVideoResourceBar,
@@ -529,6 +544,7 @@ class BrowserViewModel @Inject constructor(
         val hideWelcomeBookmarkTiles: Boolean,
         val hideVideoResourceBar: Boolean,
         val externalUriBlockRules: Set<String>,
+        val galleryImageBlockRules: Set<String>,
         val videoFabOffsetEndDp: Float,
         val videoFabOffsetBottomDp: Float,
     )
@@ -599,8 +615,12 @@ class BrowserViewModel @Inject constructor(
         omnibox.value = text
     }
 
-    private fun requestOmniboxDismissFocus() {
+    fun dismissOmniboxFocus() {
         omniboxDismissFocusNonce.update { it + 1L }
+    }
+
+    private fun requestOmniboxDismissFocus() {
+        dismissOmniboxFocus()
     }
 
     fun navigateFromOmnibox(clearReturnOverlay: Boolean = true) {
@@ -933,12 +953,106 @@ class BrowserViewModel @Inject constructor(
         reader.value = null
     }
 
+    fun openWebImageFromPage(imageUrl: String) {
+        val tabId = activeId.value
+        val tab = tabsFlow.value.find { it.id == tabId } ?: return
+        if (tab.url.isBlank() || tab.url.isViviWelcomeUrl()) return
+        val rules = uiState.value.galleryImageBlockRules
+        val sourceUrl = tab.url
+        val target = imageUrl.trim()
+        ReaderWebViewHolder.extractGalleryImagesForSeed(tabId, target, rules) { merged ->
+            if (merged.isEmpty()) {
+                notifyBrief("无法打开此图片")
+                return@extractGalleryImagesForSeed
+            }
+            val index = GalleryImageExtractor.indexOfImageUrl(merged, target)
+            openImageGallery(
+                ImageGalleryState(
+                    images = merged,
+                    sourceUrl = sourceUrl,
+                    initialIndex = index,
+                    cookieHeader = galleryCookieHeader(sourceUrl, target),
+                    userAgent = galleryUserAgent(),
+                ),
+            )
+        }
+    }
+
+    private fun galleryUserAgent(): String? =
+        WebNavigationHolder.getWebView(activeId.value)?.settings?.userAgentString
+
+    private fun galleryCookieHeader(sourceUrl: String, imageUrl: String): String? =
+        WebViewCookies.playbackCookieHeader(sourceUrl, imageUrl)
+
     fun openImageGallery(gallery: ImageGalleryState) {
-        imageGallery.value = gallery
+        val rules = uiState.value.galleryImageBlockRules
+        val images = GalleryImageFilter.filter(gallery.images, rules)
+        if (images.isEmpty()) {
+            notifyBrief("未找到可显示的图片")
+            return
+        }
+        val maxIndex = (images.size - 1).coerceAtLeast(0)
+        val focusUrl = gallery.images
+            .getOrNull(gallery.initialIndex.coerceIn(0, (gallery.images.size - 1).coerceAtLeast(0)))
+            ?.url
+            .orEmpty()
+        val initialIndex = if (focusUrl.isNotEmpty()) {
+            GalleryImageExtractor.indexOfImageUrl(images, focusUrl)
+        } else {
+            0
+        }
+        val sampleUrl = images.getOrNull(initialIndex)?.url ?: images.firstOrNull()?.url.orEmpty()
+        val withHeaders = if (gallery.cookieHeader == null && gallery.userAgent == null) {
+            gallery.copy(
+                cookieHeader = galleryCookieHeader(gallery.sourceUrl, sampleUrl),
+                userAgent = galleryUserAgent(),
+            )
+        } else {
+            gallery
+        }
+        imageGallery.value = withHeaders.copy(
+            images = images,
+            initialIndex = initialIndex.coerceIn(0, maxIndex),
+        )
     }
 
     fun closeImageGallery() {
         imageGallery.value = null
+    }
+
+    fun ignoreGalleryImage(image: GalleryImage, pageIndex: Int, rulesToAdd: Set<String>) {
+        val current = imageGallery.value ?: return
+        viewModelScope.launch {
+            rulesToAdd.forEach { userPreferences.addGalleryImageBlockRule(it) }
+            val allRules = userPreferences.galleryImageBlockRules.first()
+            var remaining = current.images.filter { it.url != image.url }
+            if (rulesToAdd.isNotEmpty()) {
+                remaining = GalleryImageFilter.filter(remaining, allRules)
+            }
+            when {
+                remaining.isEmpty() -> {
+                    imageGallery.value = null
+                    notifyBrief(
+                        if (rulesToAdd.isEmpty()) "已移除此图" else "已忽略并更新过滤规则",
+                    )
+                }
+                else -> {
+                    val newIndex = pageIndex.coerceIn(0, remaining.lastIndex)
+                    imageGallery.value = current.copy(images = remaining, initialIndex = newIndex)
+                    notifyBrief(
+                        when {
+                            rulesToAdd.isEmpty() -> "已移除此图"
+                            rulesToAdd.size == 1 -> "已忽略并添加 1 条规则"
+                            else -> "已忽略并添加 ${rulesToAdd.size} 条规则"
+                        },
+                    )
+                }
+            }
+        }
+    }
+
+    fun removeGalleryImageBlockRule(rule: String) {
+        viewModelScope.launch { userPreferences.removeGalleryImageBlockRule(rule) }
     }
 
     fun onVideoCandidate(tabId: String, url: String, posterUrl: String? = null) {

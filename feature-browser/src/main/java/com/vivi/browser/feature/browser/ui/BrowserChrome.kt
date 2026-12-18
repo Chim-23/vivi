@@ -18,6 +18,7 @@ fun BrowserChrome(
     onTabSwitcher: () -> Unit,
     onHome: () -> Unit,
     omniboxDismissFocusNonce: Long = 0L,
+    onOmniboxFocusChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     OmniBar(
@@ -29,6 +30,7 @@ fun BrowserChrome(
         onTabSwitcher = onTabSwitcher,
         onHome = onHome,
         dismissFocusNonce = omniboxDismissFocusNonce,
+        onFocusChanged = onOmniboxFocusChanged,
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = ViviSpacing.md)

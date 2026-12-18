@@ -247,11 +247,13 @@ fun NativePlayerScreen(
                     controllerShowTimeoutMs = 5_000
                     setShowFastForwardButton(true)
                     setShowRewindButton(true)
+                    hideCenterPlaybackControls()
                     hideController()
                 }
             },
             update = { playerView ->
                 playerView.player = player
+                playerView.hideCenterPlaybackControls()
                 playerView.setControllerVisibilityListener(
                     PlayerView.ControllerVisibilityListener { visibility ->
                         controlsVisible = visibility == View.VISIBLE

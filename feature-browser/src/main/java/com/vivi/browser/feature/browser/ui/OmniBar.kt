@@ -81,6 +81,7 @@ fun OmniBar(
     onTabSwitcher: () -> Unit,
     onHome: () -> Unit,
     dismissFocusNonce: Long = 0L,
+    onFocusChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val focusRequester = remember { FocusRequester() }
@@ -130,7 +131,6 @@ fun OmniBar(
                 },
                 icon = Icons.Filled.Home,
                 description = "返回主页",
-                iconTint = MaterialTheme.colorScheme.primary,
             )
             Box(modifier = Modifier.weight(1f)) {
                 if (value.text.isEmpty() && !focused) {
@@ -225,6 +225,7 @@ fun OmniBar(
     }
 
     LaunchedEffect(focused) {
+        onFocusChanged(focused)
         if (!focused) {
             suppressExternalSync = false
             value = value.copy(selection = TextRange(0, 0))
