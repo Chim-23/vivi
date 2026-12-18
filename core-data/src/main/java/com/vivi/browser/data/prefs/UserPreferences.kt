@@ -17,11 +17,6 @@ private val Context.dataStore: DataStore<Preferences> by preferencesDataStore("v
 
 class UserPreferences(private val context: Context) {
 
-    companion object {
-        /** 未拖动过时为右侧垂直居中；≥0 为自底向上的偏移 dp */
-        const val VIDEO_FAB_OFFSET_BOTTOM_UNSET = -1f
-    }
-
     private object Keys {
         val adblockEnabled = booleanPreferencesKey("adblock_enabled")
         val fontScale = floatPreferencesKey("font_scale")
@@ -42,6 +37,8 @@ class UserPreferences(private val context: Context) {
         val galleryImageBlockRules = stringSetPreferencesKey("gallery_image_block_rules")
         val videoFabOffsetEnd = floatPreferencesKey("video_fab_offset_end_dp")
         val videoFabOffsetBottom = floatPreferencesKey("video_fab_offset_bottom_dp")
+        val playerLongPressSpeed = floatPreferencesKey("player_long_press_speed")
+        val playerSeekRangeFraction = floatPreferencesKey("player_seek_range_fraction")
         val legacyBlankHomeMigrated = booleanPreferencesKey("legacy_blank_home_migrated_v1")
     }
 
@@ -93,6 +90,12 @@ class UserPreferences(private val context: Context) {
     }
     val videoFabOffsetBottom: Flow<Float> = context.dataStore.data.map {
         it[Keys.videoFabOffsetBottom] ?: VIDEO_FAB_OFFSET_BOTTOM_UNSET
+    }
+    val playerLongPressSpeed: Flow<Float> = context.dataStore.data.map {
+        it[Keys.playerLongPressSpeed] ?: DEFAULT_PLAYER_LONG_PRESS_SPEED
+    }
+    val playerSeekRangeFraction: Flow<Float> = context.dataStore.data.map {
+        it[Keys.playerSeekRangeFraction] ?: DEFAULT_PLAYER_SEEK_RANGE_FRACTION
     }
 
     suspend fun setAdblockEnabled(value: Boolean) {
@@ -220,5 +223,47 @@ class UserPreferences(private val context: Context) {
             it[Keys.videoFabOffsetEnd] = endDp.coerceIn(0f, 280f)
             it[Keys.videoFabOffsetBottom] = bottomDp.coerceIn(0f, 480f)
         }
+    }
+
+    suspend fun setPlayerLongPressSpeed(speed: Float) {
+        context.dataStore.edit {
+            it[Keys.playerLongPressSpeed] = speed.coerceIn(
+                MIN_PLAYER_LONG_PRESS_SPEED,
+                MAX_PLAYER_LONG_PRESS_SPEED,
+            )
+        }
+    }
+
+    suspend fun setPlayerSeekRangeFraction(fraction: Float) {
+        context.dataStore.edit {
+            it[Keys.playerSeekRangeFraction] = fraction.coerceIn(
+                MIN_PLAYER_SEEK_RANGE_FRACTION,
+                MAX_PLAYER_SEEK_RANGE_FRACTION,
+            )
+        }
+    }
+
+    suspend fun setPlayerPlaybackSettings(longPressSpeed: Float, seekRangeFraction: Float) {
+        context.dataStore.edit {
+            it[Keys.playerLongPressSpeed] = longPressSpeed.coerceIn(
+                MIN_PLAYER_LONG_PRESS_SPEED,
+                MAX_PLAYER_LONG_PRESS_SPEED,
+            )
+            it[Keys.playerSeekRangeFraction] = seekRangeFraction.coerceIn(
+                MIN_PLAYER_SEEK_RANGE_FRACTION,
+                MAX_PLAYER_SEEK_RANGE_FRACTION,
+            )
+        }
+    }
+
+    companion object {
+        /** 未拖动过时为右侧垂直居中；≥0 为自底向上的偏移 dp */
+        const val VIDEO_FAB_OFFSET_BOTTOM_UNSET = -1f
+        const val DEFAULT_PLAYER_LONG_PRESS_SPEED = 2f
+        const val MIN_PLAYER_LONG_PRESS_SPEED = 1f
+        const val MAX_PLAYER_LONG_PRESS_SPEED = 3f
+        const val DEFAULT_PLAYER_SEEK_RANGE_FRACTION = 0.10f
+        const val MIN_PLAYER_SEEK_RANGE_FRACTION = 0.03f
+        const val MAX_PLAYER_SEEK_RANGE_FRACTION = 0.50f
     }
 }

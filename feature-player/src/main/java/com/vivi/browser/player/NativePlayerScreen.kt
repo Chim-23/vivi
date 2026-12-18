@@ -32,8 +32,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlaylistPlay
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -48,6 +52,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -92,6 +97,11 @@ fun NativePlayerScreen(
     onDownloadVideo: (String) -> Unit,
     onOpenDownloads: (String) -> Unit = {},
     downloadButtonUi: (String) -> PlayerDownloadButtonUi = { PlayerDownloadButtonUi() },
+    playbackSettings: PlayerPlaybackSettings = PlayerPlaybackSettings(
+        longPressSpeed = 2f,
+        seekRangeFraction = 0.10f,
+    ),
+    onPlaybackSettingsChange: (PlayerPlaybackSettings) -> Unit = {},
 ) {
     val context = LocalContext.current
     val items = playlist.ifEmpty { listOf(PlayerVideoItem(videoUrl)) }
@@ -99,14 +109,30 @@ fun NativePlayerScreen(
     val hasMultiple = items.size > 1
     var showPlaylist by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(false) }
+    var orientationLocked by remember { mutableStateOf(false) }
+    var lockChromeVisible by remember { mutableStateOf(false) }
+    var showSpeedMenu by remember { mutableStateOf(false) }
+    var gestureHud by remember { mutableStateOf<PlayerGestureHud?>(null) }
     var playlistInfoItem by remember { mutableStateOf<PlayerVideoItem?>(null) }
+    var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
     val clipboard = LocalClipboardManager.current
-    LaunchedEffect(controlsVisible) {
-        if (!controlsVisible) showPlaylist = false
+    LaunchedEffect(controlsVisible, orientationLocked) {
+        if (!controlsVisible || orientationLocked) showPlaylist = false
+    }
+    LaunchedEffect(orientationLocked, lockChromeVisible) {
+        if (orientationLocked && lockChromeVisible) {
+            delay(2_000)
+            lockChromeVisible = false
+        }
+    }
+    LaunchedEffect(showSpeedMenu, showPlaylist) {
+        if (!orientationLocked && (showSpeedMenu || showPlaylist)) {
+            playerViewRef?.showController()
+        }
     }
 
     if (!suspended) {
-        VideoPlaybackOrientationEffect()
+        VideoPlaybackOrientationEffect(orientationLocked)
         VideoPlaybackImmersiveEffect()
     }
 
@@ -226,7 +252,14 @@ fun NativePlayerScreen(
         }
     }
 
-    val chromeVisible = controlsVisible
+    val composeChromeVisible = !orientationLocked && controlsVisible
+    val lockButtonVisible = (!orientationLocked && composeChromeVisible) ||
+        (orientationLocked && lockChromeVisible)
+    fun keepPlayerChromeVisible() {
+        if (!orientationLocked) {
+            playerViewRef?.showController()
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -243,8 +276,8 @@ fun NativePlayerScreen(
                     this.player = player
                     useController = true
                     controllerAutoShow = false
-                    controllerHideOnTouch = true
-                    controllerShowTimeoutMs = 5_000
+                    controllerHideOnTouch = false
+                    controllerShowTimeoutMs = 0
                     setShowFastForwardButton(true)
                     setShowRewindButton(true)
                     hideCenterPlaybackControls()
@@ -252,19 +285,80 @@ fun NativePlayerScreen(
                 }
             },
             update = { playerView ->
+                playerViewRef = playerView
                 playerView.player = player
                 playerView.hideCenterPlaybackControls()
+                if (orientationLocked) {
+                    playerView.hideController()
+                }
                 playerView.setControllerVisibilityListener(
                     PlayerView.ControllerVisibilityListener { visibility ->
-                        controlsVisible = visibility == View.VISIBLE
+                        controlsVisible = !orientationLocked && visibility == View.VISIBLE
                     },
                 )
             },
             modifier = Modifier.fillMaxSize(),
         )
 
+        val currentPlayUrl = items[currentIndex.coerceIn(0, items.lastIndex)].url
+
+        PlayerGestureOverlay(
+            player = player,
+            playerView = playerViewRef,
+            orientationLocked = orientationLocked,
+            longPressSpeed = playbackSettings.longPressSpeed,
+            seekRangeFraction = playbackSettings.seekRangeFraction,
+            excludeBottomControls = 96.dp,
+            onTapWhenUnlocked = {
+                val pv = playerViewRef ?: return@PlayerGestureOverlay
+                if (controlsVisible) {
+                    pv.hideController()
+                } else {
+                    pv.showController()
+                }
+            },
+            onTapWhenLocked = { lockChromeVisible = !lockChromeVisible },
+            onHudChange = { gestureHud = it },
+            modifier = Modifier.fillMaxSize(),
+        )
+
+        PlayerGestureHudBanner(
+            hud = gestureHud,
+            modifier = Modifier.align(Alignment.Center),
+        )
+
         AnimatedVisibility(
-            visible = chromeVisible,
+            visible = lockButtonVisible,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .padding(start = 12.dp),
+        ) {
+            IconButton(
+                onClick = {
+                    if (orientationLocked) {
+                        orientationLocked = false
+                        lockChromeVisible = false
+                    } else {
+                        orientationLocked = true
+                        lockChromeVisible = false
+                        showSpeedMenu = false
+                        playerViewRef?.hideController()
+                        controlsVisible = false
+                    }
+                },
+            ) {
+                Icon(
+                    imageVector = if (orientationLocked) Icons.Default.Lock else Icons.Default.LockOpen,
+                    contentDescription = if (orientationLocked) "解锁方向" else "锁定方向",
+                    tint = Color.White,
+                )
+            }
+        }
+
+        AnimatedVisibility(
+            visible = composeChromeVisible,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.TopStart),
@@ -294,36 +388,61 @@ fun NativePlayerScreen(
         }
 
         AnimatedVisibility(
-            visible = chromeVisible,
+            visible = composeChromeVisible,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .windowInsetsPadding(WindowInsets.displayCutout)
-                .padding(end = if (hasMultiple) 52.dp else 8.dp, top = 8.dp),
+                .padding(end = 4.dp, top = 8.dp),
         ) {
-            PlayerDownloadIconButton(
-                ui = downloadButtonUi(items[currentIndex.coerceIn(0, items.lastIndex)].url),
-                videoUrl = items[currentIndex.coerceIn(0, items.lastIndex)].url,
-                onDownload = {
-                    val index = currentIndex.coerceIn(0, items.lastIndex)
-                    onDownloadVideo(items[index].url)
-                },
-                onOpenDownloads = onOpenDownloads,
-                tint = Color.White,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                PlayerDownloadIconButton(
+                    ui = downloadButtonUi(items[currentIndex.coerceIn(0, items.lastIndex)].url),
+                    videoUrl = items[currentIndex.coerceIn(0, items.lastIndex)].url,
+                    onDownload = {
+                        keepPlayerChromeVisible()
+                        val index = currentIndex.coerceIn(0, items.lastIndex)
+                        onDownloadVideo(items[index].url)
+                    },
+                    onOpenDownloads = onOpenDownloads,
+                    tint = Color.White,
+                )
+                IconButton(onClick = {
+                    keepPlayerChromeVisible()
+                    shareVideoLinkToWeChat(context, currentPlayUrl)
+                }) {
+                    Icon(
+                        Icons.Default.Share,
+                        contentDescription = "分享到微信",
+                        tint = Color.White,
+                    )
+                }
+                IconButton(onClick = {
+                    keepPlayerChromeVisible()
+                    showSpeedMenu = true
+                }) {
+                    Icon(
+                        Icons.Default.Tune,
+                        contentDescription = "长按倍速设置",
+                        tint = Color.White,
+                    )
+                }
+            }
         }
 
         AnimatedVisibility(
-            visible = chromeVisible && hasMultiple,
+            visible = composeChromeVisible && hasMultiple,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
-                .align(Alignment.TopEnd)
-                .windowInsetsPadding(WindowInsets.displayCutout)
-                .padding(8.dp),
+                .align(Alignment.CenterEnd)
+                .padding(end = 12.dp),
         ) {
-            IconButton(onClick = { showPlaylist = !showPlaylist }) {
+            IconButton(onClick = {
+                keepPlayerChromeVisible()
+                showPlaylist = !showPlaylist
+            }) {
                 Icon(
                     Icons.Default.PlaylistPlay,
                     contentDescription = "视频列表",
@@ -337,7 +456,7 @@ fun NativePlayerScreen(
         }
 
         AnimatedVisibility(
-            visible = showPlaylist && chromeVisible && hasMultiple,
+            visible = showPlaylist && composeChromeVisible && hasMultiple,
             modifier = Modifier.align(Alignment.BottomCenter),
             enter = slideInVertically { it },
             exit = slideOutVertically { it },
@@ -432,6 +551,21 @@ fun NativePlayerScreen(
                     }
                 }
             }
+        }
+
+        if (showSpeedMenu) {
+            PlayerPlaybackSettingsDialog(
+                settings = playbackSettings,
+                onDismiss = {
+                    showSpeedMenu = false
+                    keepPlayerChromeVisible()
+                },
+                onConfirm = { settings ->
+                    onPlaybackSettingsChange(settings)
+                    showSpeedMenu = false
+                    keepPlayerChromeVisible()
+                },
+            )
         }
 
         playlistInfoItem?.let { info ->

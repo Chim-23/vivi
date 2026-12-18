@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -113,6 +114,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.draw.clip
 import com.vivi.browser.player.NativePlayerScreen
+import com.vivi.browser.player.PlayerPlaybackSettings
 import com.vivi.browser.player.PlayerVideoItem
 import com.vivi.browser.player.VideoInfoDialog
 import com.vivi.browser.reader.ImageGalleryScreen
@@ -265,12 +267,11 @@ fun BrowserScreen(
     val imeBottom = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
     val chromeImeBottom = if (omniboxImeLift) imeBottom else 0.dp
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding(),
-        ) {
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding(),
+    ) {
         Box(modifier = Modifier.fillMaxSize()) {
             state.activeTab?.let { tab ->
                 key(tab.id) {
@@ -347,13 +348,14 @@ fun BrowserScreen(
             DraggableVideoFab(
                 visible = showVideoFab,
                 videoCount = videoTab.detectedVideos.size,
+                layoutMaxHeight = maxHeight,
                 bottomInsetDp = bottomChromeInset + chromeImeBottom,
                 offsetFromEndDp = state.videoFabOffsetEndDp,
                 offsetFromBottomDp = state.videoFabOffsetBottomDp,
                 onOffsetChange = viewModel::setVideoFabOffset,
                 onClick = viewModel::showVideoPicker,
                 onLongClick = viewModel::onVideoFabLongPress,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.align(Alignment.BottomEnd),
             )
         }
         }
@@ -486,6 +488,16 @@ fun BrowserScreen(
                     viewModel.showDownloads(videoUrl)
                 },
                 downloadButtonUi = { url -> downloadItems.toPlayerDownloadButtonUi(url) },
+                playbackSettings = PlayerPlaybackSettings(
+                    longPressSpeed = state.playerLongPressSpeed,
+                    seekRangeFraction = state.playerSeekRangeFraction,
+                ),
+                onPlaybackSettingsChange = { settings ->
+                    viewModel.setPlayerPlaybackSettings(
+                        settings.longPressSpeed,
+                        settings.seekRangeFraction,
+                    )
+                },
             )
             BackHandler { viewModel.dismissVideo() }
         }
@@ -517,7 +529,6 @@ fun BrowserScreen(
                     )
                 }
             }
-        }
         }
     }
 

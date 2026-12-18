@@ -31,7 +31,6 @@ import com.vivi.browser.web.BrowserTab
 import com.vivi.browser.web.ViviWebChromeClient
 import com.vivi.browser.web.ViviWebViewClient
 import com.vivi.browser.web.WebNavigationHolder
-import com.vivi.browser.web.attachImageBridge
 import com.vivi.browser.web.attachImageInteraction
 import com.vivi.browser.web.attachVideoBridge
 import com.vivi.browser.web.configureForBrowsing
@@ -64,7 +63,6 @@ fun TabWebView(
                     )
                     configureForBrowsing()
                     attachVideoBridge { url, poster -> viewModel.onVideoCandidate(tab.id, url, poster) }
-                    attachImageBridge { url -> viewModel.openWebImageFromPage(url) }
                     attachImageInteraction { url -> viewModel.openWebImageFromPage(url) }
                     webChromeClient = ViviWebChromeClient(
                         onProgressChanged = { p ->

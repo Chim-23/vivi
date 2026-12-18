@@ -104,6 +104,8 @@ data class BrowserUiState(
     val hideVideoResourceBar: Boolean = false,
     val videoFabOffsetEndDp: Float = 0f,
     val videoFabOffsetBottomDp: Float = UserPreferences.VIDEO_FAB_OFFSET_BOTTOM_UNSET,
+    val playerLongPressSpeed: Float = UserPreferences.DEFAULT_PLAYER_LONG_PRESS_SPEED,
+    val playerSeekRangeFraction: Float = UserPreferences.DEFAULT_PLAYER_SEEK_RANGE_FRACTION,
     val showVideoBarDismissDialog: Boolean = false,
     val videoDownloadPrompt: VideoDownloadPrompt? = null,
     val videoDownloadNamePrompt: VideoDownloadNamePrompt? = null,
@@ -328,6 +330,12 @@ class BrowserViewModel @Inject constructor(
         }
     }
 
+    fun setPlayerPlaybackSettings(longPressSpeed: Float, seekRangeFraction: Float) {
+        viewModelScope.launch {
+            userPreferences.setPlayerPlaybackSettings(longPressSpeed, seekRangeFraction)
+        }
+    }
+
     private val coreState = combine(
         combine(tabsFlow, activeId, omnibox, chromeVisible, overlay, returnOverlayOnWebBack) { arr ->
             @Suppress("UNCHECKED_CAST")
@@ -373,13 +381,31 @@ class BrowserViewModel @Inject constructor(
             userPreferences.darkInject,
         ) { adblock, readerSp, dark -> Triple(adblock, readerSp, dark) },
         combine(
-            userPreferences.searchEngineId,
-            userPreferences.customSearchTemplate,
-            userPreferences.videoPrecheckEnabled,
-            userPreferences.videoPlaybackCacheEnabled,
-            userPreferences.videoDownloadCustomNameEnabled,
-        ) { engineId, customTpl, videoPrecheck, playbackCache, downloadCustomName ->
-            SearchAndVideoPrefs(engineId, customTpl, videoPrecheck, playbackCache, downloadCustomName)
+            combine(
+                userPreferences.searchEngineId,
+                userPreferences.customSearchTemplate,
+                userPreferences.videoPrecheckEnabled,
+                userPreferences.videoPlaybackCacheEnabled,
+                userPreferences.videoDownloadCustomNameEnabled,
+            ) { engineId, customTpl, videoPrecheck, playbackCache, downloadCustomName ->
+                SearchAndVideoPrefsPartial(engineId, customTpl, videoPrecheck, playbackCache, downloadCustomName)
+            },
+            combine(
+                userPreferences.playerLongPressSpeed,
+                userPreferences.playerSeekRangeFraction,
+            ) { longPressSpeed, seekRangeFraction ->
+                Pair(longPressSpeed, seekRangeFraction)
+            },
+        ) { partial, playback ->
+            SearchAndVideoPrefs(
+                partial.searchEngineId,
+                partial.customSearchTemplate,
+                partial.videoPrecheck,
+                partial.videoPlaybackCacheEnabled,
+                partial.videoDownloadCustomName,
+                playback.first,
+                playback.second,
+            )
         },
         combine(
             userPreferences.homePageMode,
@@ -415,6 +441,8 @@ class BrowserViewModel @Inject constructor(
             galleryImageBlockRules = chrome.galleryRules,
             videoFabOffsetEndDp = chrome.fabEnd,
             videoFabOffsetBottomDp = chrome.fabBottom,
+            playerLongPressSpeed = searchPrefs.playerLongPressSpeed,
+            playerSeekRangeFraction = searchPrefs.playerSeekRangeFraction,
         )
     }
 
@@ -500,6 +528,8 @@ class BrowserViewModel @Inject constructor(
             hideVideoResourceBar = prefs.hideVideoResourceBar,
             videoFabOffsetEndDp = prefs.videoFabOffsetEndDp,
             videoFabOffsetBottomDp = prefs.videoFabOffsetBottomDp,
+            playerLongPressSpeed = prefs.playerLongPressSpeed,
+            playerSeekRangeFraction = prefs.playerSeekRangeFraction,
             showVideoBarDismissDialog = overlayUi.showVideoBarDismissDialog,
             videoDownloadPrompt = overlayUi.videoDownloadPrompt,
             videoDownloadNamePrompt = overlayUi.videoDownloadNamePrompt,
@@ -522,12 +552,22 @@ class BrowserViewModel @Inject constructor(
         val downloadsHighlightVideoUrl: String?,
     )
 
+    private data class SearchAndVideoPrefsPartial(
+        val searchEngineId: String,
+        val customSearchTemplate: String,
+        val videoPrecheck: Boolean,
+        val videoPlaybackCacheEnabled: Boolean,
+        val videoDownloadCustomName: Boolean,
+    )
+
     private data class SearchAndVideoPrefs(
         val searchEngineId: String,
         val customSearchTemplate: String,
         val videoPrecheck: Boolean,
         val videoPlaybackCacheEnabled: Boolean,
         val videoDownloadCustomName: Boolean,
+        val playerLongPressSpeed: Float,
+        val playerSeekRangeFraction: Float,
     )
 
     private data class UserPrefsSnapshot(
@@ -547,6 +587,8 @@ class BrowserViewModel @Inject constructor(
         val galleryImageBlockRules: Set<String>,
         val videoFabOffsetEndDp: Float,
         val videoFabOffsetBottomDp: Float,
+        val playerLongPressSpeed: Float,
+        val playerSeekRangeFraction: Float,
     )
 
     private data class Quad<A, B, C, D>(

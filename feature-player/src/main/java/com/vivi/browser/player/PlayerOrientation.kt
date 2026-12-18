@@ -8,6 +8,8 @@ import android.content.res.Configuration
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.view.WindowCompat
@@ -23,15 +25,22 @@ internal fun Context.findActivity(): Activity? {
     return null
 }
 
-/** 播放时随传感器旋转；关闭后回到竖屏浏览。 */
+/** 播放时随传感器旋转；锁定时固定当前方向；关闭后回到竖屏浏览。 */
 @Composable
-fun VideoPlaybackOrientationEffect() {
+fun VideoPlaybackOrientationEffect(orientationLocked: Boolean) {
     val context = LocalContext.current
-    DisposableEffect(Unit) {
-        val activity = context.findActivity() ?: return@DisposableEffect onDispose {}
-        activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR
+  val activity = remember(context) { context.findActivity() }
+  DisposableEffect(activity) {
         onDispose {
-            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
+    }
+    LaunchedEffect(activity, orientationLocked) {
+        val act = activity ?: return@LaunchedEffect
+        act.requestedOrientation = if (orientationLocked) {
+            ActivityInfo.SCREEN_ORIENTATION_LOCKED
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR
         }
     }
 }
