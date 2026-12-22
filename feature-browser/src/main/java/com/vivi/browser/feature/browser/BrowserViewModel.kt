@@ -3,7 +3,11 @@ package com.vivi.browser.feature.browser
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.vivi.browser.data.bookmark.BookmarkHtmlExport
 import com.vivi.browser.data.bookmark.BookmarkHtmlImport
+import com.vivi.browser.data.bookmark.BookmarkSyncRecord
+import com.vivi.browser.download.BookmarkDownloadFolder
+import com.vivi.browser.feature.browser.ui.BookmarkFolderFileUi
 import com.vivi.browser.data.dao.BookmarkDao
 import com.vivi.browser.data.dao.HistoryDao
 import com.vivi.browser.data.dao.TabDao
@@ -48,6 +52,7 @@ import com.vivi.browser.web.externalSchemeHint
 import com.vivi.browser.web.isAutoOpenExternalUri
 import com.vivi.browser.web.tryOpenExternalUri
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.util.Locale
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -57,9 +62,15 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -119,6 +130,8 @@ data class BrowserUiState(
     val downloadListShowThumbnails: Boolean = true,
     val downloadListTapToOpen: Boolean = true,
     val downloadListThumbnailBlurMode: DownloadListThumbnailBlurMode = DownloadListThumbnailBlurMode.All,
+    val bookmarkAutoSyncToDownload: Boolean = false,
+    val bookmarkSubpage: BookmarkSubpage = BookmarkSubpage.None,
 ) {
     val activeTab: BrowserTab?
         get() = tabs.find { it.id == activeTabId } ?: tabs.firstOrNull()
@@ -189,6 +202,24 @@ class BrowserViewModel @Inject constructor(
     private val downloadsAboveViewer = MutableStateFlow(false)
     /** 从下载页打开本地查看器后，关闭查看器时回到下载页 */
     private val returnToDownloadsAfterViewer = MutableStateFlow(false)
+    private val bookmarkSubpage = MutableStateFlow(BookmarkSubpage.None)
+    private val bookmarkFolderFiles = MutableStateFlow<List<BookmarkFolderFileUi>>(emptyList())
+    private val bookmarkSyncMutex = Mutex()
+    private var lastAutoSyncFingerprint: String? = null
+
+    init {
+        viewModelScope.launch {
+            bookmarkDao.observeAll()
+                .distinctUntilChangedBy { list ->
+                    list.map { Triple(it.id, it.url, it.title) }
+                }
+                .debounce(800)
+                .collect { bookmarks ->
+                    if (!userPreferences.bookmarkAutoSyncToDownload.first()) return@collect
+                    syncBookmarksToDownloadDir(BookmarkSyncRecord.TRIGGER_AUTO, bookmarks)
+                }
+        }
+    }
 
     data class BriefMessage(
         val text: String,
@@ -434,14 +465,21 @@ class BrowserViewModel @Inject constructor(
                 userPreferences.downloadListShowThumbnails,
                 userPreferences.downloadListTapToOpen,
                 userPreferences.downloadListThumbnailBlurMode,
-            ) { showThumbs, tapOpen, blurMode ->
-                Triple(showThumbs, tapOpen, blurMode)
+                userPreferences.bookmarkAutoSyncToDownload,
+            ) { showThumbs, tapOpen, blurMode, bookmarkAutoSync ->
+                listOf(showThumbs, tapOpen, blurMode, bookmarkAutoSync)
             },
         ) { chrome, downloadPrefs ->
+            @Suppress("UNCHECKED_CAST")
+            val thumbs = downloadPrefs[0] as Boolean
+            val tapOpen = downloadPrefs[1] as Boolean
+            val blurMode = downloadPrefs[2] as String
+            val bookmarkAuto = downloadPrefs[3] as Boolean
             chrome.copy(
-                downloadListShowThumbnails = downloadPrefs.first,
-                downloadListTapToOpen = downloadPrefs.second,
-                downloadListThumbnailBlurMode = DownloadListThumbnailBlurMode.fromStorage(downloadPrefs.third),
+                downloadListShowThumbnails = thumbs,
+                downloadListTapToOpen = tapOpen,
+                downloadListThumbnailBlurMode = DownloadListThumbnailBlurMode.fromStorage(blurMode),
+                bookmarkAutoSyncToDownload = bookmarkAuto,
             )
         },
     ) { (adblock, readerSp, dark), searchPrefs, (homeMode, homeUrl, hideWelcomeTiles), chrome ->
@@ -467,6 +505,7 @@ class BrowserViewModel @Inject constructor(
             downloadListShowThumbnails = chrome.downloadListShowThumbnails,
             downloadListTapToOpen = chrome.downloadListTapToOpen,
             downloadListThumbnailBlurMode = chrome.downloadListThumbnailBlurMode,
+            bookmarkAutoSyncToDownload = chrome.bookmarkAutoSyncToDownload,
         )
     }
 
@@ -479,6 +518,7 @@ class BrowserViewModel @Inject constructor(
         val downloadListShowThumbnails: Boolean = true,
         val downloadListTapToOpen: Boolean = true,
         val downloadListThumbnailBlurMode: DownloadListThumbnailBlurMode = DownloadListThumbnailBlurMode.All,
+        val bookmarkAutoSyncToDownload: Boolean = false,
     )
 
     private val downloadsHighlightVideoUrl = MutableStateFlow<String?>(null)
@@ -514,11 +554,21 @@ class BrowserViewModel @Inject constructor(
         )
     }
 
+    val bookmarkSyncRecords: StateFlow<List<BookmarkSyncRecord>> =
+        userPreferences.bookmarkSyncHistory.stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5000),
+            emptyList(),
+        )
+
+    val bookmarkFolderFilesState = bookmarkFolderFiles.asStateFlow()
+
     val uiState: StateFlow<BrowserUiState> = combine(
         coreState,
         prefsFlow,
         overlayUiFlow,
-    ) { core, prefs, overlayUi ->
+        bookmarkSubpage,
+    ) { core, prefs, overlayUi, bookmarkPage ->
         BrowserUiState(
             tabs = core.tabs,
             activeTabId = core.activeId.ifBlank { core.tabs.firstOrNull()?.id.orEmpty() },
@@ -568,6 +618,8 @@ class BrowserViewModel @Inject constructor(
             downloadsHighlightVideoUrl = overlayUi.downloadsHighlightVideoUrl,
             returnOverlayOnWebBack = core.returnOverlayOnWebBack,
             downloadsAboveViewer = core.downloadsAboveViewer,
+            bookmarkAutoSyncToDownload = prefs.bookmarkAutoSyncToDownload,
+            bookmarkSubpage = bookmarkPage,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), BrowserUiState())
 
@@ -622,6 +674,7 @@ class BrowserViewModel @Inject constructor(
         val downloadListShowThumbnails: Boolean,
         val downloadListTapToOpen: Boolean,
         val downloadListThumbnailBlurMode: DownloadListThumbnailBlurMode,
+        val bookmarkAutoSyncToDownload: Boolean,
     )
 
     private data class Quad<A, B, C, D>(
@@ -1725,6 +1778,149 @@ class BrowserViewModel @Inject constructor(
             val suffix = if (skipped > 0) "（跳过重复 $skipped 条）" else ""
             notifyBrief("已导入 ${toInsert.size} 条书签$suffix")
         }
+    }
+
+    fun exportBookmarksToDownloadDir() {
+        viewModelScope.launch {
+            val bookmarks = bookmarkDao.observeAll().first()
+            if (bookmarks.isEmpty()) {
+                notifyBrief("暂无书签可导出")
+                return@launch
+            }
+            syncBookmarksToDownloadDir(BookmarkSyncRecord.TRIGGER_MANUAL, bookmarks)
+        }
+    }
+
+    fun setBookmarkAutoSyncToDownload(enabled: Boolean) {
+        viewModelScope.launch {
+            userPreferences.setBookmarkAutoSyncToDownload(enabled)
+            if (enabled) {
+                val bookmarks = bookmarkDao.observeAll().first()
+                if (bookmarks.isNotEmpty()) {
+                    syncBookmarksToDownloadDir(BookmarkSyncRecord.TRIGGER_AUTO, bookmarks)
+                }
+            }
+            notifyBrief(if (enabled) "已开启书签自动同步" else "已关闭书签自动同步")
+        }
+    }
+
+    fun showBookmarkSyncRecords() {
+        bookmarkSubpage.value = BookmarkSubpage.SyncRecords
+    }
+
+    fun showBookmarkFolderFiles() {
+        refreshBookmarkFolderFiles()
+        bookmarkSubpage.value = BookmarkSubpage.FolderFiles
+    }
+
+    fun dismissBookmarkSubpage() {
+        bookmarkSubpage.value = BookmarkSubpage.None
+    }
+
+    fun refreshBookmarkFolderFiles() {
+        viewModelScope.launch(Dispatchers.IO) {
+            bookmarkFolderFiles.value = BookmarkDownloadFolder.listFiles().map { file ->
+                BookmarkFolderFileUi(
+                    name = file.name,
+                    sizeLabel = formatBookmarkFileSize(file.length()),
+                    modifiedAt = file.lastModified(),
+                )
+            }
+        }
+    }
+
+    fun deleteBookmarkFolderFile(fileName: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val ok = BookmarkDownloadFolder.deleteFile(fileName)
+            refreshBookmarkFolderFiles()
+            notifyBrief(if (ok) "已删除 $fileName" else "删除失败")
+        }
+    }
+
+    fun importBookmarkFromDownloadFile(fileName: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val html = BookmarkDownloadFolder.readText(fileName)
+            if (html.isNullOrBlank()) {
+                notifyBrief("无法读取文件")
+                return@launch
+            }
+            withContext(Dispatchers.Main) {
+                importBookmarksFromHtml(html)
+            }
+        }
+    }
+
+    fun clearBookmarkSyncHistory() {
+        viewModelScope.launch {
+            userPreferences.clearBookmarkSyncHistory()
+            notifyBrief("已清空同步记录")
+        }
+    }
+
+    private fun bookmarkSyncFingerprint(bookmarks: List<BookmarkEntity>): String =
+        bookmarks.joinToString("\n") { "${it.id}|${it.url}|${it.title}" }
+
+    private suspend fun syncBookmarksToDownloadDir(trigger: String, bookmarks: List<BookmarkEntity>) {
+        bookmarkSyncMutex.withLock {
+            if (trigger == BookmarkSyncRecord.TRIGGER_AUTO) {
+                val fp = bookmarkSyncFingerprint(bookmarks)
+                if (fp == lastAutoSyncFingerprint) return@withLock
+            }
+            withContext(Dispatchers.IO) {
+                val html = BookmarkHtmlExport.toNetscapeHtml(bookmarks)
+                val written = runCatching {
+                    if (trigger == BookmarkSyncRecord.TRIGGER_AUTO) {
+                        BookmarkDownloadFolder.writeAutoSyncFile(html)
+                    } else {
+                        BookmarkDownloadFolder.writeManualExport(html)
+                    }
+                }
+                val now = System.currentTimeMillis()
+                written.fold(
+                    onSuccess = { file ->
+                        if (trigger == BookmarkSyncRecord.TRIGGER_AUTO) {
+                            lastAutoSyncFingerprint = bookmarkSyncFingerprint(bookmarks)
+                            userPreferences.appendBookmarkSyncRecord(
+                                BookmarkSyncRecord(
+                                    atMillis = now,
+                                    trigger = trigger,
+                                    fileName = file.name,
+                                    bookmarkCount = bookmarks.size,
+                                    success = true,
+                                    detail = "",
+                                ),
+                            )
+                        } else {
+                            notifyBrief(
+                                "已导出到 Download/vivi/${BookmarkDownloadFolder.FOLDER_NAME}/${file.name}",
+                            )
+                        }
+                    },
+                    onFailure = { err ->
+                        if (trigger == BookmarkSyncRecord.TRIGGER_AUTO) {
+                            userPreferences.appendBookmarkSyncRecord(
+                                BookmarkSyncRecord(
+                                    atMillis = now,
+                                    trigger = trigger,
+                                    fileName = "",
+                                    bookmarkCount = bookmarks.size,
+                                    success = false,
+                                    detail = err.message ?: "写入失败",
+                                ),
+                            )
+                        } else {
+                            notifyBrief("导出失败")
+                        }
+                    },
+                )
+            }
+        }
+    }
+
+    private fun formatBookmarkFileSize(bytes: Long): String = when {
+        bytes < 1024 -> "$bytes B"
+        bytes < 1024 * 1024 -> "${bytes / 1024} KB"
+        else -> String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
     }
 
     fun hideWelcomeBookmark(id: Long) {

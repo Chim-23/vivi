@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.vivi.browser.data.bookmark.BookmarkSyncRecord
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -43,6 +44,8 @@ class UserPreferences(private val context: Context) {
         val downloadListTapToOpen = booleanPreferencesKey("download_list_tap_to_open")
         val downloadListBlurThumbnails = booleanPreferencesKey("download_list_blur_thumbnails")
         val downloadListThumbnailBlurMode = stringPreferencesKey("download_list_thumbnail_blur_mode")
+        val bookmarkAutoSyncToDownload = booleanPreferencesKey("bookmark_auto_sync_to_download")
+        val bookmarkSyncHistoryJson = stringPreferencesKey("bookmark_sync_history_json")
         val legacyBlankHomeMigrated = booleanPreferencesKey("legacy_blank_home_migrated_v1")
     }
 
@@ -106,6 +109,12 @@ class UserPreferences(private val context: Context) {
     }
     val downloadListTapToOpen: Flow<Boolean> = context.dataStore.data.map {
         it[Keys.downloadListTapToOpen] ?: true
+    }
+    val bookmarkAutoSyncToDownload: Flow<Boolean> = context.dataStore.data.map {
+        it[Keys.bookmarkAutoSyncToDownload] ?: false
+    }
+    val bookmarkSyncHistory: Flow<List<BookmarkSyncRecord>> = context.dataStore.data.map { prefs ->
+        BookmarkSyncRecord.parseList(prefs[Keys.bookmarkSyncHistoryJson])
     }
     val downloadListThumbnailBlurMode: Flow<String> = context.dataStore.data.map { prefs ->
         when {
@@ -271,6 +280,22 @@ class UserPreferences(private val context: Context) {
 
     suspend fun setDownloadListThumbnailBlurMode(mode: String) {
         context.dataStore.edit { it[Keys.downloadListThumbnailBlurMode] = mode }
+    }
+
+    suspend fun setBookmarkAutoSyncToDownload(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.bookmarkAutoSyncToDownload] = enabled }
+    }
+
+    suspend fun appendBookmarkSyncRecord(record: BookmarkSyncRecord) {
+        context.dataStore.edit { prefs ->
+            val current = BookmarkSyncRecord.parseList(prefs[Keys.bookmarkSyncHistoryJson])
+            val next = listOf(record) + current.take(79)
+            prefs[Keys.bookmarkSyncHistoryJson] = BookmarkSyncRecord.serializeList(next)
+        }
+    }
+
+    suspend fun clearBookmarkSyncHistory() {
+        context.dataStore.edit { it.remove(Keys.bookmarkSyncHistoryJson) }
     }
 
     suspend fun setPlayerPlaybackSettings(longPressSpeed: Float, seekRangeFraction: Float) {

@@ -85,6 +85,9 @@ import com.vivi.browser.feature.browser.ui.BrowserChrome
 import com.vivi.browser.feature.browser.ui.ReaderWebViewHolder
 import com.vivi.browser.feature.browser.ui.DownloadFileNameDialog
 import com.vivi.browser.feature.browser.ui.DownloadsScreen
+import com.vivi.browser.feature.browser.BookmarkSubpage
+import com.vivi.browser.feature.browser.ui.BookmarkFolderFilesScreen
+import com.vivi.browser.feature.browser.ui.BookmarkSyncRecordsScreen
 import com.vivi.browser.feature.browser.ui.BookmarksScreen
 import com.vivi.browser.feature.browser.ui.UrlListEntry
 import com.vivi.browser.feature.browser.ui.UrlListScreen
@@ -142,6 +145,8 @@ fun BrowserScreen(
 
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val bookmarks by viewModel.bookmarks.collectAsStateWithLifecycle()
+    val bookmarkSyncRecords by viewModel.bookmarkSyncRecords.collectAsStateWithLifecycle()
+    val bookmarkFolderFiles by viewModel.bookmarkFolderFilesState.collectAsStateWithLifecycle()
     val welcomeBookmarks by viewModel.welcomeBookmarks.collectAsStateWithLifecycle()
     val history by viewModel.history.collectAsStateWithLifecycle()
     val downloadItems by viewModel.downloadItems.collectAsStateWithLifecycle()
@@ -228,7 +233,10 @@ fun BrowserScreen(
     BackHandler(enabled = state.showSettings) {
         viewModel.dismissOverlay()
     }
-    BackHandler(enabled = state.showBookmarks) {
+    BackHandler(enabled = state.bookmarkSubpage != BookmarkSubpage.None) {
+        viewModel.dismissBookmarkSubpage()
+    }
+    BackHandler(enabled = state.showBookmarks && state.bookmarkSubpage == BookmarkSubpage.None) {
         viewModel.dismissOverlay()
     }
     BackHandler(enabled = state.showHistory) {
@@ -409,12 +417,39 @@ fun BrowserScreen(
             ) {
                 BookmarksScreen(
                     bookmarks = bookmarks,
+                    bookmarkAutoSync = state.bookmarkAutoSyncToDownload,
                     onBack = viewModel::dismissOverlay,
                     onOpenUrl = viewModel::openUrlFromBookmarks,
                     onRenameBookmark = viewModel::renameBookmark,
                     onDeleteBookmarks = viewModel::deleteBookmarks,
                     onImportHtml = viewModel::importBookmarksFromHtml,
+                    onExportToDownload = viewModel::exportBookmarksToDownloadDir,
+                    onBookmarkAutoSyncChange = viewModel::setBookmarkAutoSyncToDownload,
+                    onOpenSyncRecords = viewModel::showBookmarkSyncRecords,
+                    onManageDownloadFiles = viewModel::showBookmarkFolderFiles,
                 )
+            }
+        }
+
+        if (state.bookmarkSubpage != BookmarkSubpage.None) {
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = MaterialTheme.colorScheme.background,
+            ) {
+                when (state.bookmarkSubpage) {
+                    BookmarkSubpage.SyncRecords -> BookmarkSyncRecordsScreen(
+                        records = bookmarkSyncRecords,
+                        onBack = viewModel::dismissBookmarkSubpage,
+                        onClearHistory = viewModel::clearBookmarkSyncHistory,
+                    )
+                    BookmarkSubpage.FolderFiles -> BookmarkFolderFilesScreen(
+                        files = bookmarkFolderFiles,
+                        onBack = viewModel::dismissBookmarkSubpage,
+                        onImportFile = viewModel::importBookmarkFromDownloadFile,
+                        onDeleteFile = viewModel::deleteBookmarkFolderFile,
+                    )
+                    BookmarkSubpage.None -> Unit
+                }
             }
         }
 

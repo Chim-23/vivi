@@ -6,6 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.Row
@@ -19,14 +20,22 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FileUpload
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -48,12 +57,18 @@ import kotlinx.coroutines.withContext
 @Composable
 fun BookmarksScreen(
     bookmarks: List<BookmarkEntity>,
+    bookmarkAutoSync: Boolean,
     onBack: () -> Unit,
     onOpenUrl: (String) -> Unit,
     onRenameBookmark: (Long, String) -> Unit,
     onDeleteBookmarks: (Set<Long>) -> Unit,
     onImportHtml: (String) -> Unit,
+    onExportToDownload: () -> Unit,
+    onBookmarkAutoSyncChange: (Boolean) -> Unit,
+    onOpenSyncRecords: () -> Unit,
+    onManageDownloadFiles: () -> Unit,
 ) {
+    var showSyncSettings by remember { mutableStateOf(false) }
     var selectionMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf(setOf<Long>()) }
     var longPressBookmark by remember { mutableStateOf<BookmarkEntity?>(null) }
@@ -131,6 +146,9 @@ fun BookmarksScreen(
                     Icon(Icons.Filled.Delete, contentDescription = "删除")
                 }
             } else {
+                IconButton(onClick = onExportToDownload) {
+                    Icon(Icons.Filled.FileDownload, contentDescription = "导出到下载目录")
+                }
                 IconButton(
                     onClick = {
                         importLauncher.launch(arrayOf("text/html", "text/plain", "application/octet-stream"))
@@ -138,7 +156,48 @@ fun BookmarksScreen(
                 ) {
                     Icon(Icons.Filled.FileUpload, contentDescription = "导入书签")
                 }
+                IconButton(onClick = { showSyncSettings = true }) {
+                    Icon(Icons.Filled.Settings, contentDescription = "书签同步设置")
+                }
             }
+        }
+
+        if (showSyncSettings) {
+            AlertDialog(
+                onDismissRequest = { showSyncSettings = false },
+                title = { Text("书签与下载目录") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(ViviSpacing.sm)) {
+                        BookmarkSyncSettingRow(
+                            label = "书签变动时自动同步",
+                            subtitle = "写入 Download/vivi/书签/bookmarks.html",
+                            checked = bookmarkAutoSync,
+                            onChecked = onBookmarkAutoSyncChange,
+                        )
+                        BookmarkSyncNavButton(
+                            label = "自动同步记录",
+                            icon = Icons.Filled.History,
+                            onClick = {
+                                showSyncSettings = false
+                                onOpenSyncRecords()
+                            },
+                        )
+                        BookmarkSyncNavButton(
+                            label = "管理下载目录书签",
+                            icon = Icons.Filled.FolderOpen,
+                            onClick = {
+                                showSyncSettings = false
+                                onManageDownloadFiles()
+                            },
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showSyncSettings = false }) {
+                        Text("完成")
+                    }
+                },
+            )
         }
 
         if (bookmarks.isEmpty()) {
@@ -250,6 +309,49 @@ private fun BookmarkListRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun BookmarkSyncSettingRow(
+    label: String,
+    subtitle: String,
+    checked: Boolean,
+    onChecked: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(label, style = MaterialTheme.typography.bodyLarge)
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(checked = checked, onCheckedChange = onChecked)
+    }
+}
+
+@Composable
+private fun BookmarkSyncNavButton(
+    label: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+) {
+    TextButton(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(icon, contentDescription = null)
+            Text(label, modifier = Modifier.padding(start = ViviSpacing.sm))
         }
     }
 }
