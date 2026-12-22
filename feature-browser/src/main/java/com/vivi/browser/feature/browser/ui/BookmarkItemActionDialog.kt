@@ -40,11 +40,11 @@ fun BookmarkItemActionDialog(
                 TextButton(onClick = onRename, modifier = Modifier.fillMaxWidth()) {
                     Text("重命名", modifier = Modifier.fillMaxWidth())
                 }
-                TextButton(onClick = onDelete, modifier = Modifier.fillMaxWidth()) {
-                    Text("删除", modifier = Modifier.fillMaxWidth())
-                }
                 TextButton(onClick = onMultiSelect, modifier = Modifier.fillMaxWidth()) {
                     Text("多选", modifier = Modifier.fillMaxWidth())
+                }
+                TextButton(onClick = onDelete, modifier = Modifier.fillMaxWidth()) {
+                    Text("删除", modifier = Modifier.fillMaxWidth())
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),

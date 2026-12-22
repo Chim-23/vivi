@@ -286,6 +286,7 @@ private fun BookmarkListRow(
                 .fillMaxWidth()
                 .padding(ViviSpacing.md),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(ViviSpacing.sm),
         ) {
             if (selectionMode) {
                 Checkbox(
