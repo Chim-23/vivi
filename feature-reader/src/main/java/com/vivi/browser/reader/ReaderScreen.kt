@@ -19,7 +19,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.core.text.HtmlCompat
 import com.vivi.browser.design.ViviSpacing
 import com.vivi.browser.design.readerTypography
 
@@ -33,7 +32,7 @@ fun ReaderScreen(
     onFontLarger: () -> Unit,
 ) {
     val typo = readerTypography(bodySizeSp)
-    val plain = HtmlCompat.fromHtml(article.contentHtml, HtmlCompat.FROM_HTML_MODE_COMPACT).toString()
+    val plain = ArticleExtractor.readerPlainText(article.contentHtml)
 
     Column(
         modifier = Modifier

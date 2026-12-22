@@ -11,6 +11,8 @@ enum class VideoPrecheckStatus {
 data class DetectedVideo(
     val url: String,
     val posterUrl: String? = null,
+    /** 本机已完成下载的绝对路径，用于播放列表缩略图 */
+    val localFilePath: String? = null,
     val precheckStatus: VideoPrecheckStatus = VideoPrecheckStatus.SKIPPED,
 ) {
     val isListedForPlayback: Boolean

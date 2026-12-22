@@ -122,6 +122,9 @@ fun TabWebView(
                                 )
                             }
                             viewModel.reflectOmniboxFromPage(tab.id, pageUrl)
+                            if (pageUrl.isNotBlank() && !pageUrl.isViviWelcomeUrl()) {
+                                viewModel.recordHistoryVisit(pageUrl, title)
+                            }
                             this@apply.postDelayed({ viewModel.captureTabSnapshot(tab.id) }, 400L)
                         },
                         onMainFrameError = { _, desc ->
@@ -215,7 +218,7 @@ object ReaderWebViewHolder {
         if (wv.url?.isViviWelcomeUrl() == true) return onResult(null)
         val pageUrl = wv.url.orEmpty()
         wv.evaluateJavascript(ArticleExtractor.EXTRACT_JS) { json ->
-            val cleaned = json?.trim()?.removeSurrounding("\"")?.replace("\\\"", "\"") ?: ""
+            val cleaned = ArticleExtractor.unwrapJsEvaluateJson(json).orEmpty()
             val fromJson = ArticleExtractor.fromJson(cleaned)
             if (fromJson != null) {
                 onResult(fromJson)
@@ -301,9 +304,5 @@ object ReaderWebViewHolder {
     }
 }
 
-private fun String.decodeJsString(): String = trim()
-    .removeSurrounding("\"")
-    .replace("\\n", "\n")
-    .replace("\\\"", "\"")
-    .replace("\\u003C", "<")
-    .replace("\\u003E", ">")
+private fun String.decodeJsString(): String =
+    ArticleExtractor.unwrapJsEvaluateJson(this).orEmpty()

@@ -52,6 +52,12 @@ fun DownloadItemActionDialog(
                         Text("重命名", modifier = Modifier.fillMaxWidth())
                     }
                 }
+                TextButton(
+                    onClick = onMultiSelect,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("多选", modifier = Modifier.fillMaxWidth())
+                }
                 if (item.canOpenFile) {
                     TextButton(
                         onClick = onDelete,
@@ -59,12 +65,6 @@ fun DownloadItemActionDialog(
                     ) {
                         Text("删除", modifier = Modifier.fillMaxWidth())
                     }
-                }
-                TextButton(
-                    onClick = onMultiSelect,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("多选", modifier = Modifier.fillMaxWidth())
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),

@@ -382,6 +382,12 @@ fun BrowserScreen(
                     items = downloadItems,
                     highlightVideoUrl = state.downloadsHighlightVideoUrl,
                     systemBackEnabled = state.downloadsAboveViewer || state.videoUrl == null,
+                    showThumbnails = state.downloadListShowThumbnails,
+                    tapToOpen = state.downloadListTapToOpen,
+                    thumbnailBlurMode = state.downloadListThumbnailBlurMode,
+                    onShowThumbnailsChange = viewModel::setDownloadListShowThumbnails,
+                    onTapToOpenChange = viewModel::setDownloadListTapToOpen,
+                    onThumbnailBlurModeChange = viewModel::setDownloadListThumbnailBlurMode,
                     onBack = viewModel::dismissOverlay,
                     onOpenFile = viewModel::playLocalDownload,
                     onOpenFolder = viewModel::openDownloadFolder,
@@ -474,7 +480,9 @@ fun BrowserScreen(
             val playbackCookies = WebViewCookies.playbackCookieHeader(state.videoReferer, url)
             NativePlayerScreen(
                 videoUrl = url,
-                playlist = state.videoPlaylist.map { PlayerVideoItem(it.url, it.posterUrl) },
+                playlist = state.videoPlaylist.map {
+                    PlayerVideoItem(it.url, it.posterUrl, it.localFilePath)
+                },
                 referer = state.videoReferer,
                 cookieHeader = playbackCookies,
                 playbackCacheEnabled = state.videoPlaybackCacheEnabled,

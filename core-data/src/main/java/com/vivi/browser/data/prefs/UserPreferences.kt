@@ -39,6 +39,10 @@ class UserPreferences(private val context: Context) {
         val videoFabOffsetBottom = floatPreferencesKey("video_fab_offset_bottom_dp")
         val playerLongPressSpeed = floatPreferencesKey("player_long_press_speed")
         val playerSeekRangeFraction = floatPreferencesKey("player_seek_range_fraction")
+        val downloadListShowThumbnails = booleanPreferencesKey("download_list_show_thumbnails")
+        val downloadListTapToOpen = booleanPreferencesKey("download_list_tap_to_open")
+        val downloadListBlurThumbnails = booleanPreferencesKey("download_list_blur_thumbnails")
+        val downloadListThumbnailBlurMode = stringPreferencesKey("download_list_thumbnail_blur_mode")
         val legacyBlankHomeMigrated = booleanPreferencesKey("legacy_blank_home_migrated_v1")
     }
 
@@ -96,6 +100,20 @@ class UserPreferences(private val context: Context) {
     }
     val playerSeekRangeFraction: Flow<Float> = context.dataStore.data.map {
         it[Keys.playerSeekRangeFraction] ?: DEFAULT_PLAYER_SEEK_RANGE_FRACTION
+    }
+    val downloadListShowThumbnails: Flow<Boolean> = context.dataStore.data.map {
+        it[Keys.downloadListShowThumbnails] ?: true
+    }
+    val downloadListTapToOpen: Flow<Boolean> = context.dataStore.data.map {
+        it[Keys.downloadListTapToOpen] ?: true
+    }
+    val downloadListThumbnailBlurMode: Flow<String> = context.dataStore.data.map { prefs ->
+        when {
+            prefs[Keys.downloadListThumbnailBlurMode] != null ->
+                prefs[Keys.downloadListThumbnailBlurMode]!!
+            prefs[Keys.downloadListBlurThumbnails] == false -> "none"
+            else -> "all"
+        }
     }
 
     suspend fun setAdblockEnabled(value: Boolean) {
@@ -241,6 +259,18 @@ class UserPreferences(private val context: Context) {
                 MAX_PLAYER_SEEK_RANGE_FRACTION,
             )
         }
+    }
+
+    suspend fun setDownloadListShowThumbnails(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.downloadListShowThumbnails] = enabled }
+    }
+
+    suspend fun setDownloadListTapToOpen(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.downloadListTapToOpen] = enabled }
+    }
+
+    suspend fun setDownloadListThumbnailBlurMode(mode: String) {
+        context.dataStore.edit { it[Keys.downloadListThumbnailBlurMode] = mode }
     }
 
     suspend fun setPlayerPlaybackSettings(longPressSpeed: Float, seekRangeFraction: Float) {

@@ -2,6 +2,7 @@ package com.vivi.browser.player
 
 import android.content.Context
 import android.media.AudioManager
+import android.os.SystemClock
 import android.view.ViewConfiguration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -14,6 +15,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -33,6 +36,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 internal enum class PlayerHudKind {
@@ -61,14 +65,58 @@ internal fun PlayerGestureOverlay(
     excludeBottomControls: Dp,
     onTapWhenUnlocked: () -> Unit,
     onTapWhenLocked: () -> Unit,
+    onDoubleTap: () -> Unit,
     onHudChange: (PlayerGestureHud?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val touchSlop = LocalViewConfiguration.current.touchSlop
+    val viewConfiguration = remember { ViewConfiguration.get(context) }
+    val doubleTapTimeout = ViewConfiguration.getDoubleTapTimeout().toLong()
+    val doubleTapSlop = viewConfiguration.scaledDoubleTapSlop.toFloat()
     var speedBoostActive by remember { mutableStateOf(false) }
     var speedHudHideJob by remember { mutableStateOf<Job?>(null) }
+    var pendingSingleTapJob by remember { mutableStateOf<Job?>(null) }
+    var lastTapUptimeMs by remember { mutableLongStateOf(0L) }
+    var lastTapX by remember { mutableFloatStateOf(0f) }
+    var lastTapY by remember { mutableFloatStateOf(0f) }
+
+    fun cancelPendingSingleTap() {
+        pendingSingleTapJob?.cancel()
+        pendingSingleTapJob = null
+    }
+
+    fun dispatchSingleTap() {
+        cancelPendingSingleTap()
+        lastTapUptimeMs = 0L
+        if (orientationLocked) {
+            onTapWhenLocked()
+        } else {
+            onTapWhenUnlocked()
+        }
+    }
+
+    fun onTapReleased(x: Float, y: Float) {
+        val now = SystemClock.uptimeMillis()
+        val isSecondTap = lastTapUptimeMs > 0L &&
+            now - lastTapUptimeMs <= doubleTapTimeout &&
+            hypot(x - lastTapX, y - lastTapY) <= doubleTapSlop
+        if (isSecondTap) {
+            cancelPendingSingleTap()
+            lastTapUptimeMs = 0L
+            onDoubleTap()
+            return
+        }
+        lastTapUptimeMs = now
+        lastTapX = x
+        lastTapY = y
+        cancelPendingSingleTap()
+        pendingSingleTapJob = scope.launch {
+            delay(doubleTapTimeout)
+            dispatchSingleTap()
+        }
+    }
 
     fun scheduleSpeedHudHide() {
         speedHudHideJob?.cancel()
@@ -113,6 +161,7 @@ internal fun PlayerGestureOverlay(
                     var startVolumeFraction = currentVolumeFraction(context)
                     var seekStartMs = player.currentPosition
                     val seekSpanMs = seekSpanForGesture(player, width, seekRangeFraction)
+                    var longPressTriggered = false
 
                     fun cancelBoost() {
                         if (speedBoostActive) {
@@ -126,6 +175,9 @@ internal fun PlayerGestureOverlay(
                         if (!draggingVertical && !draggingHorizontal &&
                             abs(totalX) < touchSlop && abs(totalY) < touchSlop
                         ) {
+                            cancelPendingSingleTap()
+                            lastTapUptimeMs = 0L
+                            longPressTriggered = true
                             speedBoostActive = true
                             player.setPlaybackSpeed(longPressSpeed)
                             showHud(
@@ -156,6 +208,8 @@ internal fun PlayerGestureOverlay(
                         ) {
                             draggingHorizontal = true
                             longPressJob?.cancel()
+                            cancelPendingSingleTap()
+                            lastTapUptimeMs = 0L
                             cancelBoost()
                             seekStartMs = player.currentPosition
                         }
@@ -168,6 +222,8 @@ internal fun PlayerGestureOverlay(
                         ) {
                             draggingVertical = true
                             longPressJob?.cancel()
+                            cancelPendingSingleTap()
+                            lastTapUptimeMs = 0L
                             cancelBoost()
                             startBrightness = currentWindowBrightness(context)
                             startVolumeFraction = currentVolumeFraction(context)
@@ -224,14 +280,13 @@ internal fun PlayerGestureOverlay(
                     longPressJob?.cancel()
                     cancelBoost()
 
-                    if (!draggingVertical && !draggingHorizontal &&
-                        abs(totalX) < touchSlop && abs(totalY) < touchSlop
+                    if (!longPressTriggered &&
+                        !draggingVertical &&
+                        !draggingHorizontal &&
+                        abs(totalX) < touchSlop &&
+                        abs(totalY) < touchSlop
                     ) {
-                        if (orientationLocked) {
-                            onTapWhenLocked()
-                        } else {
-                            onTapWhenUnlocked()
-                        }
+                        onTapReleased(down.position.x, down.position.y)
                     }
 
                     if (draggingVertical || draggingHorizontal) {

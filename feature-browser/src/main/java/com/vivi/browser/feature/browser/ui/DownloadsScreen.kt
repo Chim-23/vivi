@@ -11,6 +11,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,6 +21,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -29,13 +32,20 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -49,7 +59,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.vivi.browser.design.ViviSpacing
 import com.vivi.browser.download.DownloadListItem
+import com.vivi.browser.download.DownloadListThumbnailBlurMode
 import com.vivi.browser.download.ImageUrls
+import com.vivi.browser.download.VideoUrls
 import com.vivi.browser.web.VideoUrlKeys
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -57,6 +69,18 @@ import java.util.Date
 import java.util.Locale
 
 private val DownloadListHorizontalInset = ViviSpacing.lg
+
+private enum class DownloadListTab(val label: String, val emptyHint: String) {
+    All("全部", "暂无下载记录"),
+    Video("视频", "暂无视频下载"),
+    Image("图片", "暂无图片下载"),
+}
+
+private fun DownloadListItem.matchesTab(tab: DownloadListTab): Boolean = when (tab) {
+    DownloadListTab.All -> true
+    DownloadListTab.Video -> VideoUrls.isVideoFileName(fileName)
+    DownloadListTab.Image -> ImageUrls.isImageFileName(fileName)
+}
 
 private data class DownloadDayGroup(
     val header: String,
@@ -70,6 +94,12 @@ fun DownloadsScreen(
     items: List<DownloadListItem>,
     highlightVideoUrl: String? = null,
     systemBackEnabled: Boolean = true,
+    showThumbnails: Boolean = true,
+    tapToOpen: Boolean = true,
+    thumbnailBlurMode: DownloadListThumbnailBlurMode = DownloadListThumbnailBlurMode.All,
+    onShowThumbnailsChange: (Boolean) -> Unit = {},
+    onTapToOpenChange: (Boolean) -> Unit = {},
+    onThumbnailBlurModeChange: (DownloadListThumbnailBlurMode) -> Unit = {},
     onBack: () -> Unit,
     onOpenFile: (DownloadListItem) -> Unit,
     onOpenFolder: (DownloadListItem) -> Unit,
@@ -81,6 +111,8 @@ fun DownloadsScreen(
     var selectedIds by remember { mutableStateOf(setOf<Long>()) }
     var longPressItem by remember { mutableStateOf<DownloadListItem?>(null) }
     var renameTarget by remember { mutableStateOf<DownloadListItem?>(null) }
+    var showDownloadSettings by remember { mutableStateOf(false) }
+    var listTab by remember { mutableStateOf(DownloadListTab.All) }
 
     fun clearSelection() {
         selectionMode = false
@@ -96,7 +128,10 @@ fun DownloadsScreen(
         if (selectionMode) clearSelection() else onBack()
     }
 
-    val groups = remember(items) { groupByDay(items) }
+    val filteredItems = remember(items, listTab) {
+        items.filter { it.matchesTab(listTab) }
+    }
+    val groups = remember(filteredItems) { groupByDay(filteredItems) }
     val highlightKey = remember(highlightVideoUrl) {
         highlightVideoUrl?.takeIf { it.isNotBlank() }?.let { VideoUrlKeys.dedupeKey(it) }
     }
@@ -144,6 +179,11 @@ fun DownloadsScreen(
                 style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.weight(1f),
             )
+            if (!selectionMode) {
+                IconButton(onClick = { showDownloadSettings = true }) {
+                    Icon(Icons.Filled.Settings, contentDescription = "下载列表设置")
+                }
+            }
             if (selectionMode) {
                 IconButton(
                     onClick = onOpenViviFolder,
@@ -162,9 +202,24 @@ fun DownloadsScreen(
                 }
             }
         }
-        if (items.isEmpty()) {
+        if (!selectionMode) {
+            val pageBackground = MaterialTheme.colorScheme.background
+            TabRow(
+                selectedTabIndex = listTab.ordinal,
+                containerColor = pageBackground,
+            ) {
+                DownloadListTab.entries.forEach { tab ->
+                    Tab(
+                        selected = listTab == tab,
+                        onClick = { listTab = tab },
+                        text = { Text(tab.label) },
+                    )
+                }
+            }
+        }
+        if (filteredItems.isEmpty()) {
             Text(
-                "暂无下载记录",
+                listTab.emptyHint,
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = ViviSpacing.lg, vertical = ViviSpacing.md),
@@ -188,12 +243,16 @@ fun DownloadsScreen(
                     items(group.items, key = { it.id }) { item ->
                         DownloadRow(
                             item = item,
+                            showThumbnail = showThumbnails,
+                            thumbnailBlurMode = thumbnailBlurMode,
                             flashHighlight = highlightItemId != null && item.id == highlightItemId && highlightKey != null,
                             selectionMode = selectionMode,
                             selected = item.id in selectedIds,
                             onClick = {
                                 if (selectionMode) {
                                     toggleSelect(item.id)
+                                } else if (tapToOpen && item.canOpenFile) {
+                                    onOpenFile(item)
                                 }
                             },
                             onLongClick = { longPressItem = item },
@@ -228,6 +287,38 @@ fun DownloadsScreen(
         )
     }
 
+    if (showDownloadSettings) {
+        AlertDialog(
+            onDismissRequest = { showDownloadSettings = false },
+            title = { Text("下载列表") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(ViviSpacing.sm)) {
+                    DownloadListSettingRow(
+                        label = "显示缩略图",
+                        subtitle = "为已完成图片与视频显示预览图",
+                        checked = showThumbnails,
+                        onChecked = onShowThumbnailsChange,
+                    )
+                    DownloadListSettingRow(
+                        label = "单击条目打开",
+                        subtitle = "关闭后仅能用右侧播放/查看按钮打开",
+                        checked = tapToOpen,
+                        onChecked = onTapToOpenChange,
+                    )
+                    DownloadListBlurModeSetting(
+                        mode = thumbnailBlurMode,
+                        onModeChange = onThumbnailBlurModeChange,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showDownloadSettings = false }) {
+                    Text("完成")
+                }
+            },
+        )
+    }
+
     val renameItem = renameTarget
     if (renameItem != null) {
         DownloadFileNameDialog(
@@ -253,10 +344,91 @@ private fun lazyIndexForDownloadId(groups: List<DownloadDayGroup>, itemId: Long)
     return -1
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DownloadListBlurModeSetting(
+    mode: DownloadListThumbnailBlurMode,
+    onModeChange: (DownloadListThumbnailBlurMode) -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Text("缩略图模糊", style = MaterialTheme.typography.bodyLarge)
+        Text(
+            "仅对选中类型显示模糊预览",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(modifier = Modifier.height(ViviSpacing.xs))
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(ViviSpacing.xs),
+            verticalArrangement = Arrangement.spacedBy(ViviSpacing.xs),
+        ) {
+            DownloadListBlurModeChip(
+                label = "全部",
+                selected = mode == DownloadListThumbnailBlurMode.All,
+                onClick = { onModeChange(DownloadListThumbnailBlurMode.All) },
+            )
+            DownloadListBlurModeChip(
+                label = "视频",
+                selected = mode == DownloadListThumbnailBlurMode.Video,
+                onClick = { onModeChange(DownloadListThumbnailBlurMode.Video) },
+            )
+            DownloadListBlurModeChip(
+                label = "图片",
+                selected = mode == DownloadListThumbnailBlurMode.Image,
+                onClick = { onModeChange(DownloadListThumbnailBlurMode.Image) },
+            )
+            DownloadListBlurModeChip(
+                label = "关闭",
+                selected = mode == DownloadListThumbnailBlurMode.None,
+                onClick = { onModeChange(DownloadListThumbnailBlurMode.None) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun DownloadListBlurModeChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = { Text(label) },
+    )
+}
+
+@Composable
+private fun DownloadListSettingRow(
+    label: String,
+    subtitle: String,
+    checked: Boolean,
+    onChecked: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(label, style = MaterialTheme.typography.bodyLarge)
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(checked = checked, onCheckedChange = onChecked)
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DownloadRow(
     item: DownloadListItem,
+    showThumbnail: Boolean,
+    thumbnailBlurMode: DownloadListThumbnailBlurMode,
     flashHighlight: Boolean,
     selectionMode: Boolean,
     selected: Boolean,
@@ -266,6 +438,9 @@ private fun DownloadRow(
     onOpenFolder: () -> Unit,
 ) {
     val inProgress = item.status in listOf("queued", "running", "paused", "transcoding")
+    val blurThumbnail = remember(item.fileName, thumbnailBlurMode) {
+        thumbnailBlurMode.shouldBlur(item.fileName)
+    }
     val (nameStem, nameExt) = remember(item.fileName) { splitFileName(item.fileName) }
     val flashAlpha = if (flashHighlight) {
         val transition = rememberInfiniteTransition(label = "downloadFlash")
@@ -305,6 +480,15 @@ private fun DownloadRow(
                 )
                 .padding(vertical = ViviSpacing.sm),
         ) {
+        val trailingActionWidth = remember(item.canOpenFolder, item.canOpenFile, selectionMode) {
+            if (selectionMode) 0.dp
+            else {
+                var w = 0.dp
+                if (item.canOpenFolder) w += 36.dp
+                if (item.canOpenFile) w += 36.dp
+                w
+            }
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -317,96 +501,116 @@ private fun DownloadRow(
                     modifier = Modifier.size(24.dp),
                 )
             }
-            Row(
-                modifier = Modifier.weight(1f),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    nameStem,
-                    style = MaterialTheme.typography.bodyLarge,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
+            if (showThumbnail) {
+                DownloadListThumbnail(
+                    item = item,
+                    modifier = Modifier.size(52.dp),
+                    blurThumbnail = blurThumbnail,
                 )
-                if (nameExt.isNotEmpty()) {
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(ViviSpacing.xs),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Text(
-                        nameExt,
+                        nameStem,
                         style = MaterialTheme.typography.bodyLarge,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
                     )
+                    if (nameExt.isNotEmpty()) {
+                        Text(
+                            nameExt,
+                            style = MaterialTheme.typography.bodyLarge,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        item.statusLabel,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (item.status == "deleted") {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                    item.sizeLabel?.let { size ->
+                        Text(
+                            " · $size",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
             if (!selectionMode) {
-                if (item.canOpenFolder) {
-                    IconButton(
-                        onClick = onOpenFolder,
-                        modifier = Modifier.size(36.dp),
-                    ) {
-                        Icon(
-                            Icons.Filled.FolderOpen,
-                            contentDescription = "在文件管理打开",
-                            modifier = Modifier.size(20.dp),
-                        )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (item.canOpenFolder) {
+                        IconButton(
+                            onClick = onOpenFolder,
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Icon(
+                                Icons.Filled.FolderOpen,
+                                contentDescription = "在文件管理打开",
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                    if (item.canOpenFile) {
+                        val isImage = ImageUrls.isImageFileName(item.fileName)
+                        IconButton(
+                            onClick = onOpenFile,
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Icon(
+                                if (isImage) Icons.Filled.Image else Icons.Filled.PlayArrow,
+                                contentDescription = if (isImage) "查看图片" else "播放视频",
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
                     }
                 }
-                if (item.canOpenFile) {
-                    val isImage = ImageUrls.isImageFileName(item.fileName)
-                    IconButton(
-                        onClick = onOpenFile,
-                        modifier = Modifier.size(36.dp),
-                    ) {
-                        Icon(
-                            if (isImage) Icons.Filled.Image else Icons.Filled.PlayArrow,
-                            contentDescription = if (isImage) "查看图片" else "播放视频",
-                            modifier = Modifier.size(22.dp),
-                        )
-                    }
-                }
-            }
-        }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(
-                    start = if (selectionMode) 32.dp else 0.dp,
-                ),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                item.statusLabel,
-                style = MaterialTheme.typography.bodySmall,
-                color = if (item.status == "deleted") {
-                    MaterialTheme.colorScheme.error
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-            )
-            item.sizeLabel?.let { size ->
-                Text(
-                    " · $size",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
             }
         }
         if (inProgress) {
-            Spacer(modifier = Modifier.height(ViviSpacing.xs))
-            val fraction = item.progress
-            if (fraction != null) {
-                LinearProgressIndicator(
-                    progress = { fraction },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = if (selectionMode) 32.dp else 0.dp),
-                )
-            } else {
-                LinearProgressIndicator(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = if (selectionMode) 32.dp else 0.dp),
-                )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = ViviSpacing.xs),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(ViviSpacing.xs),
+            ) {
+                if (selectionMode) {
+                    Spacer(modifier = Modifier.size(24.dp))
+                }
+                if (showThumbnail) {
+                    Spacer(modifier = Modifier.size(52.dp))
+                }
+                val fraction = item.progress
+                if (fraction != null) {
+                    LinearProgressIndicator(
+                        progress = { fraction },
+                        modifier = Modifier.weight(1f),
+                    )
+                } else {
+                    LinearProgressIndicator(modifier = Modifier.weight(1f))
+                }
+                if (trailingActionWidth > 0.dp) {
+                    Spacer(modifier = Modifier.width(trailingActionWidth))
+                }
             }
         }
         }

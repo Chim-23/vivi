@@ -318,8 +318,22 @@ fun NativePlayerScreen(
                 }
             },
             onTapWhenLocked = { lockChromeVisible = !lockChromeVisible },
+            onDoubleTap = {
+                if (player.isPlaying) {
+                    player.pause()
+                } else {
+                    player.play()
+                }
+            },
             onHudChange = { gestureHud = it },
             modifier = Modifier.fillMaxSize(),
+        )
+
+        PlayerPausedCenterIndicator(
+            player = player,
+            visible = !suspended,
+            onPlay = { player.play() },
+            modifier = Modifier.align(Alignment.Center),
         )
 
         PlayerGestureHudBanner(
@@ -514,6 +528,7 @@ fun NativePlayerScreen(
                                 PlayerVideoThumbnail(
                                     videoUrl = item.url,
                                     posterUrl = item.posterUrl,
+                                    localFilePath = item.localFilePath,
                                     modifier = Modifier
                                         .size(52.dp)
                                         .clip(RoundedCornerShape(6.dp)),

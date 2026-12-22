@@ -14,6 +14,7 @@ import com.vivi.browser.data.prefs.UserPreferences
 import com.vivi.browser.download.DownloadFileActions
 import com.vivi.browser.download.DownloadHelper
 import com.vivi.browser.download.DownloadListItem
+import com.vivi.browser.download.DownloadListThumbnailBlurMode
 import com.vivi.browser.download.ImageUrls
 import com.vivi.browser.download.VideoUrls
 import com.vivi.browser.inject.InjectPipeline
@@ -115,6 +116,9 @@ data class BrowserUiState(
     val returnOverlayOnWebBack: ReturnOverlayOnWebBack? = null,
     /** 下载页叠在看图/播放器/阅读模式之上打开，返回时回到它们 */
     val downloadsAboveViewer: Boolean = false,
+    val downloadListShowThumbnails: Boolean = true,
+    val downloadListTapToOpen: Boolean = true,
+    val downloadListThumbnailBlurMode: DownloadListThumbnailBlurMode = DownloadListThumbnailBlurMode.All,
 ) {
     val activeTab: BrowserTab?
         get() = tabs.find { it.id == activeTabId } ?: tabs.firstOrNull()
@@ -183,6 +187,8 @@ class BrowserViewModel @Inject constructor(
     private val imageGallery = MutableStateFlow<ImageGalleryState?>(null)
     private val video = MutableStateFlow<VideoPlaybackState?>(null)
     private val downloadsAboveViewer = MutableStateFlow(false)
+    /** 从下载页打开本地查看器后，关闭查看器时回到下载页 */
+    private val returnToDownloadsAfterViewer = MutableStateFlow(false)
 
     data class BriefMessage(
         val text: String,
@@ -415,13 +421,28 @@ class BrowserViewModel @Inject constructor(
             Triple(homeMode, homeUrl, hideWelcomeTiles)
         },
         combine(
-            userPreferences.hideVideoResourceBar,
-            userPreferences.externalUriBlockRules,
-            userPreferences.galleryImageBlockRules,
-            userPreferences.videoFabOffsetEnd,
-            userPreferences.videoFabOffsetBottom,
-        ) { hideVideoBar, uriRules, galleryRules, fabEnd, fabBottom ->
-            PrefsChromeSnapshot(hideVideoBar, uriRules, galleryRules, fabEnd, fabBottom)
+            combine(
+                userPreferences.hideVideoResourceBar,
+                userPreferences.externalUriBlockRules,
+                userPreferences.galleryImageBlockRules,
+                userPreferences.videoFabOffsetEnd,
+                userPreferences.videoFabOffsetBottom,
+            ) { hideVideoBar, uriRules, galleryRules, fabEnd, fabBottom ->
+                PrefsChromeSnapshot(hideVideoBar, uriRules, galleryRules, fabEnd, fabBottom)
+            },
+            combine(
+                userPreferences.downloadListShowThumbnails,
+                userPreferences.downloadListTapToOpen,
+                userPreferences.downloadListThumbnailBlurMode,
+            ) { showThumbs, tapOpen, blurMode ->
+                Triple(showThumbs, tapOpen, blurMode)
+            },
+        ) { chrome, downloadPrefs ->
+            chrome.copy(
+                downloadListShowThumbnails = downloadPrefs.first,
+                downloadListTapToOpen = downloadPrefs.second,
+                downloadListThumbnailBlurMode = DownloadListThumbnailBlurMode.fromStorage(downloadPrefs.third),
+            )
         },
     ) { (adblock, readerSp, dark), searchPrefs, (homeMode, homeUrl, hideWelcomeTiles), chrome ->
         UserPrefsSnapshot(
@@ -443,6 +464,9 @@ class BrowserViewModel @Inject constructor(
             videoFabOffsetBottomDp = chrome.fabBottom,
             playerLongPressSpeed = searchPrefs.playerLongPressSpeed,
             playerSeekRangeFraction = searchPrefs.playerSeekRangeFraction,
+            downloadListShowThumbnails = chrome.downloadListShowThumbnails,
+            downloadListTapToOpen = chrome.downloadListTapToOpen,
+            downloadListThumbnailBlurMode = chrome.downloadListThumbnailBlurMode,
         )
     }
 
@@ -452,6 +476,9 @@ class BrowserViewModel @Inject constructor(
         val galleryRules: Set<String>,
         val fabEnd: Float,
         val fabBottom: Float,
+        val downloadListShowThumbnails: Boolean = true,
+        val downloadListTapToOpen: Boolean = true,
+        val downloadListThumbnailBlurMode: DownloadListThumbnailBlurMode = DownloadListThumbnailBlurMode.All,
     )
 
     private val downloadsHighlightVideoUrl = MutableStateFlow<String?>(null)
@@ -530,6 +557,9 @@ class BrowserViewModel @Inject constructor(
             videoFabOffsetBottomDp = prefs.videoFabOffsetBottomDp,
             playerLongPressSpeed = prefs.playerLongPressSpeed,
             playerSeekRangeFraction = prefs.playerSeekRangeFraction,
+            downloadListShowThumbnails = prefs.downloadListShowThumbnails,
+            downloadListTapToOpen = prefs.downloadListTapToOpen,
+            downloadListThumbnailBlurMode = prefs.downloadListThumbnailBlurMode,
             showVideoBarDismissDialog = overlayUi.showVideoBarDismissDialog,
             videoDownloadPrompt = overlayUi.videoDownloadPrompt,
             videoDownloadNamePrompt = overlayUi.videoDownloadNamePrompt,
@@ -589,6 +619,9 @@ class BrowserViewModel @Inject constructor(
         val videoFabOffsetBottomDp: Float,
         val playerLongPressSpeed: Float,
         val playerSeekRangeFraction: Float,
+        val downloadListShowThumbnails: Boolean,
+        val downloadListTapToOpen: Boolean,
+        val downloadListThumbnailBlurMode: DownloadListThumbnailBlurMode,
     )
 
     private data class Quad<A, B, C, D>(
@@ -682,8 +715,16 @@ class BrowserViewModel @Inject constructor(
             )
         }
         persistTabs()
+    }
+
+    fun recordHistoryVisit(rawUrl: String, documentTitle: String?) {
+        val pageUrl = rawUrl.normalizeTabPageUrl()
+        if (pageUrl.isBlank() || pageUrl.isViviWelcomeUrl()) return
+        val title = documentTitle.orEmpty().trim().ifBlank { pageUrl }
         viewModelScope.launch {
-            historyDao.insert(HistoryEntity(url = url, title = url, visitedAt = System.currentTimeMillis()))
+            historyDao.insert(
+                HistoryEntity(url = pageUrl, title = title, visitedAt = System.currentTimeMillis()),
+            )
         }
     }
 
@@ -884,6 +925,7 @@ class BrowserViewModel @Inject constructor(
     fun dismissOverlay(clearDownloadHighlight: Boolean = true) {
         overlay.value = Overlay.None
         downloadsAboveViewer.value = false
+        returnToDownloadsAfterViewer.value = false
         if (clearDownloadHighlight) {
             downloadsHighlightClearJob?.cancel()
             downloadsHighlightVideoUrl.value = null
@@ -893,45 +935,72 @@ class BrowserViewModel @Inject constructor(
     val downloadItems = downloadHelper.observeDownloadItems()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    /** 下载列表：图片用看图模式，视频用内置播放器。 */
+    /** 下载列表：内置看图/播放器；列表为全部已完成的同类型下载项。 */
     fun playLocalDownload(item: DownloadListItem) {
         if (!item.canOpenFile) {
             notifyBrief("文件尚未就绪")
             return
         }
-        if (downloadsAboveViewer.value) {
-            // 从下载页再打开文件时，新查看器要盖在下载页上，先收起下层旧查看器
+        val allItems = downloadItems.value
+        if (overlay.value == Overlay.Downloads) {
             downloadsAboveViewer.value = false
-            imageGallery.value = null
-            video.value = null
-            reader.value = null
+            returnToDownloadsAfterViewer.value = true
         }
         if (ImageUrls.isImageFileName(item.fileName)) {
-            val uri = DownloadFileActions.localPlaybackUri(appContext, item.filePath, item.fileName)
-            if (uri == null) {
+            val images = buildLocalDownloadImages(allItems)
+            if (images.isEmpty()) {
                 notifyBrief("本地文件不存在")
                 return
             }
-            openImageGallery(
-                ImageGalleryState(
-                    images = listOf(GalleryImage(url = uri, alt = item.fileName)),
-                    sourceUrl = "",
-                    allowDownload = false,
-                ),
+            val focusUri = DownloadFileActions.localPlaybackUri(appContext, item.filePath, item.fileName)
+            val initialIndex = focusUri?.let { uri ->
+                images.indexOfFirst { it.url == uri }.takeIf { it >= 0 }
+            } ?: 0
+            imageGallery.value = ImageGalleryState(
+                images = images,
+                sourceUrl = "",
+                initialIndex = initialIndex.coerceIn(0, images.lastIndex),
+                allowDownload = false,
+                cookieHeader = null,
+                userAgent = null,
             )
             return
         }
-        val uri = DownloadFileActions.localPlaybackUri(appContext, item.filePath, item.fileName)
-        if (uri == null) {
+        val playlist = buildLocalDownloadVideos(allItems)
+        val focusUri = DownloadFileActions.localPlaybackUri(appContext, item.filePath, item.fileName)
+        if (focusUri == null || playlist.isEmpty()) {
             notifyBrief("本地文件不存在")
             return
         }
+        val current = playlist.firstOrNull {
+            VideoUrlKeys.dedupeKey(it.url) == VideoUrlKeys.dedupeKey(focusUri)
+        }?.url ?: focusUri
         video.value = VideoPlaybackState(
-            currentUrl = uri,
+            currentUrl = current,
             referer = null,
-            playlist = listOf(DetectedVideo(uri)),
+            playlist = playlist,
         )
     }
+
+    private fun buildLocalDownloadImages(items: List<DownloadListItem>): List<GalleryImage> =
+        items
+            .filter { it.canOpenFile && ImageUrls.isImageFileName(it.fileName) }
+            .mapNotNull { entry ->
+                val uri = DownloadFileActions.localPlaybackUri(appContext, entry.filePath, entry.fileName)
+                    ?: return@mapNotNull null
+                GalleryImage(url = uri, alt = entry.fileName)
+            }
+
+    private fun buildLocalDownloadVideos(items: List<DownloadListItem>): List<DetectedVideo> =
+        items
+            .filter { it.canOpenFile && !ImageUrls.isImageFileName(it.fileName) }
+            .mapNotNull { entry ->
+                val file = DownloadFileActions.resolveFile(entry.filePath, entry.fileName)
+                if (!file.isFile) return@mapNotNull null
+                val uri = DownloadFileActions.localPlaybackUri(appContext, entry.filePath, entry.fileName)
+                    ?: return@mapNotNull null
+                DetectedVideo(url = uri, posterUrl = null, localFilePath = file.absolutePath)
+            }
 
     fun openDownloadFolder(item: DownloadListItem) {
         if (!downloadHelper.openDownloadFolder(item)) {
@@ -1060,6 +1129,7 @@ class BrowserViewModel @Inject constructor(
 
     fun closeImageGallery() {
         imageGallery.value = null
+        restoreDownloadsAfterViewerClosed()
     }
 
     fun ignoreGalleryImage(image: GalleryImage, pageIndex: Int, rulesToAdd: Set<String>) {
@@ -1249,6 +1319,14 @@ class BrowserViewModel @Inject constructor(
 
     fun dismissVideo() {
         video.value = null
+        restoreDownloadsAfterViewerClosed()
+    }
+
+    private fun restoreDownloadsAfterViewerClosed() {
+        if (!returnToDownloadsAfterViewer.value) return
+        returnToDownloadsAfterViewer.value = false
+        overlay.value = Overlay.Downloads
+        downloadsAboveViewer.value = false
     }
 
     fun addBookmark() {
@@ -1322,6 +1400,20 @@ class BrowserViewModel @Inject constructor(
         viewModelScope.launch {
             userPreferences.setHideVideoResourceBar(true)
             notifyBrief("已永久关闭视频悬浮按钮，可在设置中重新开启")
+        }
+    }
+
+    fun setDownloadListShowThumbnails(enabled: Boolean) {
+        viewModelScope.launch { userPreferences.setDownloadListShowThumbnails(enabled) }
+    }
+
+    fun setDownloadListTapToOpen(enabled: Boolean) {
+        viewModelScope.launch { userPreferences.setDownloadListTapToOpen(enabled) }
+    }
+
+    fun setDownloadListThumbnailBlurMode(mode: DownloadListThumbnailBlurMode) {
+        viewModelScope.launch {
+            userPreferences.setDownloadListThumbnailBlurMode(mode.storageValue)
         }
     }
 

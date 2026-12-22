@@ -10,6 +10,21 @@ object VideoUrls {
         return path.endsWith(".mp4") || Regex("""\.mp4(\.|$)""").containsMatchIn(path)
     }
 
+    fun isVideoFileName(fileName: String): Boolean {
+        if (ImageUrls.isImageFileName(fileName)) return false
+        val lower = fileName.lowercase()
+        return lower.endsWith(".mp4") ||
+            lower.endsWith(".mkv") ||
+            lower.endsWith(".webm") ||
+            lower.endsWith(".mov") ||
+            lower.endsWith(".m4v") ||
+            lower.endsWith(".avi") ||
+            lower.endsWith(".3gp") ||
+            lower.endsWith(".m3u8") ||
+            lower.endsWith(".mpd") ||
+            lower.endsWith(".ts")
+    }
+
     fun isStreamManifest(url: String): Boolean {
         val lower = url.lowercase()
         return lower.contains(".m3u8") || lower.contains(".mpd") || lower.contains("format=m3u8")

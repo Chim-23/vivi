@@ -2,6 +2,7 @@ package com.vivi.browser.reader
 
 import android.widget.Toast
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -221,6 +223,7 @@ fun GalleryImageLoadErrorPanel(
     loadError: String?,
     onShowInfo: () -> Unit,
     onCopyUrl: (() -> Unit)? = null,
+    onBackgroundTap: (() -> Unit)? = null,
     compact: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
@@ -232,10 +235,23 @@ fun GalleryImageLoadErrorPanel(
         .firstOrNull { it.label == "主机" }
         ?.value
     Box(
-        modifier = modifier.padding(if (compact) 6.dp else ViviSpacing.md),
+        modifier = modifier
+            .then(
+                if (onBackgroundTap != null && !compact) {
+                    Modifier.clickable(
+                        indication = null,
+                        interactionSource = remember { MutableInteractionSource() },
+                        onClick = onBackgroundTap,
+                    )
+                } else {
+                    Modifier
+                },
+            )
+            .padding(if (compact) 6.dp else ViviSpacing.md),
         contentAlignment = Alignment.Center,
     ) {
         Column(
+            modifier = Modifier.wrapContentSize(),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else ViviSpacing.xs),
         ) {

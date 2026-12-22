@@ -138,7 +138,7 @@ fun ImageGalleryScreen(
                 image = images[page],
                 gallery = gallery,
                 zoom = zoomStates[page],
-                onTapClose = if (page == pagerState.currentPage) onBack else null,
+                onTapClose = onBack,
                 onLoadError = { message ->
                     loadErrorsByUrl = loadErrorsByUrl + (images[page].url to message)
                 },
@@ -367,7 +367,7 @@ private fun GalleryZoomPage(
     image: GalleryImage,
     gallery: ImageGalleryState,
     zoom: GalleryZoomState,
-    onTapClose: (() -> Unit)?,
+    onTapClose: () -> Unit,
     onLoadError: (String) -> Unit,
     onShowInfo: () -> Unit,
     onLongPress: () -> Unit,
@@ -380,16 +380,6 @@ private fun GalleryZoomPage(
             .fillMaxSize()
             .clipToBounds()
             .onSizeChanged { zoom.bounds = it }
-            .pointerInput(zoom) {
-                detectTapGestures(
-                    onTap = { onTapClose?.invoke() },
-                    onLongPress = { onLongPress() },
-                    onDoubleTap = { pos ->
-                        val (s, o) = zoom.doubleTapTarget(pos)
-                        scope.launch { zoom.animateTo(s, o) }
-                    },
-                )
-            }
             .pointerInput(zoom) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
@@ -406,7 +396,6 @@ private fun GalleryZoomPage(
                             )
                             event.changes.forEach { if (it.positionChanged()) it.consume() }
                         } else if (zoom.scale > 1.01f || multiTouch) {
-                            // 未放大时单指不消费，交给 HorizontalPager 翻页
                             if (zoom.scale > 1.01f) zoom.pan(event.calculatePan())
                             event.changes.forEach { if (it.positionChanged()) it.consume() }
                         }
@@ -415,6 +404,16 @@ private fun GalleryZoomPage(
                         scope.launch { zoom.animateTo(1f, Offset.Zero) }
                     }
                 }
+            }
+            .pointerInput(zoom) {
+                detectTapGestures(
+                    onTap = { onTapClose() },
+                    onLongPress = { onLongPress() },
+                    onDoubleTap = { pos ->
+                        val (s, o) = zoom.doubleTapTarget(pos)
+                        scope.launch { zoom.animateTo(s, o) }
+                    },
+                )
             },
         contentAlignment = Alignment.Center,
     ) {
@@ -447,6 +446,7 @@ private fun GalleryZoomPage(
                     gallery = gallery,
                     loadError = err,
                     onShowInfo = onShowInfo,
+                    onBackgroundTap = onTapClose,
                     modifier = Modifier.fillMaxSize(),
                 )
             },

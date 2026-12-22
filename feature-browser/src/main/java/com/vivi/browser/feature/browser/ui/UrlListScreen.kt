@@ -96,7 +96,12 @@ fun UrlListScreen(
         }
         LazyColumn(modifier = Modifier.fillMaxSize()) {
             items(entries, key = { it.key }) { entry ->
-                val displayTitle = entry.title.ifBlank { entry.url }
+                val displayTitle = when {
+                    entry.title.isNotBlank() -> entry.title
+                    entry.url.isBlank() -> "空白"
+                    else -> entry.url
+                }
+                val showUrlSubtitle = entry.url.isNotBlank() && displayTitle != entry.url
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -108,16 +113,18 @@ fun UrlListScreen(
                         Text(
                             displayTitle,
                             style = MaterialTheme.typography.bodyLarge,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            entry.url,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        if (showUrlSubtitle) {
+                            Text(
+                                entry.url,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }
