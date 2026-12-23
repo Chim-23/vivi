@@ -74,10 +74,9 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 
-data class PlayerDownloadButtonUi(
-    val progressLabel: String? = null,
-    val completed: Boolean = false,
-)
+import com.vivi.browser.download.DownloadUrlButtonUi
+
+typealias PlayerDownloadButtonUi = DownloadUrlButtonUi
 
 @OptIn(ExperimentalFoundationApi::class)
 @androidx.annotation.OptIn(UnstableApi::class)
@@ -626,20 +625,22 @@ private fun PlayerDownloadIconButton(
                     tint = tint,
                 )
             }
-            ui.progressLabel != null -> {
-                Text(
-                    text = ui.progressLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = tint,
-                )
-            }
             else -> {
-                Icon(
-                    Icons.Default.Download,
-                    contentDescription = "下载",
-                    modifier = Modifier.size(iconSize),
-                    tint = tint,
-                )
+                val label = ui.progressLabel
+                if (label != null) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tint,
+                    )
+                } else {
+                    Icon(
+                        Icons.Default.Download,
+                        contentDescription = "下载",
+                        modifier = Modifier.size(iconSize),
+                        tint = tint,
+                    )
+                }
             }
         }
     }

@@ -103,15 +103,17 @@ fun DownloadsScreen(
     onBack: () -> Unit,
     onOpenFile: (DownloadListItem) -> Unit,
     onOpenFolder: (DownloadListItem) -> Unit,
-    onDeleteItems: (Set<Long>) -> Unit,
+    onDeleteItems: (Set<Long>, removeLocalFiles: Boolean) -> Unit,
     onOpenViviFolder: () -> Unit,
     onRenameItem: (DownloadListItem, String) -> Unit,
+    onImportLocalMedia: () -> Unit,
 ) {
     var selectionMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf(setOf<Long>()) }
     var longPressItem by remember { mutableStateOf<DownloadListItem?>(null) }
     var renameTarget by remember { mutableStateOf<DownloadListItem?>(null) }
     var showDownloadSettings by remember { mutableStateOf(false) }
+    var pendingDeleteIds by remember { mutableStateOf<Set<Long>?>(null) }
     var listTab by remember { mutableStateOf(DownloadListTab.All) }
 
     fun clearSelection() {
@@ -193,8 +195,7 @@ fun DownloadsScreen(
                 }
                 IconButton(
                     onClick = {
-                        onDeleteItems(selectedIds)
-                        clearSelection()
+                        if (selectedIds.isNotEmpty()) pendingDeleteIds = selectedIds
                     },
                     enabled = selectedIds.isNotEmpty(),
                 ) {
@@ -275,9 +276,13 @@ fun DownloadsScreen(
                 longPressItem = null
                 renameTarget = menuItem
             },
-            onDelete = {
+            onDeleteRecordOnly = {
                 longPressItem = null
-                onDeleteItems(setOf(menuItem.id))
+                onDeleteItems(setOf(menuItem.id), false)
+            },
+            onDeleteWithFiles = {
+                longPressItem = null
+                onDeleteItems(setOf(menuItem.id), true)
             },
             onMultiSelect = {
                 longPressItem = null
@@ -309,12 +314,39 @@ fun DownloadsScreen(
                         mode = thumbnailBlurMode,
                         onModeChange = onThumbnailBlurModeChange,
                     )
+                    TextButton(
+                        onClick = {
+                            showDownloadSettings = false
+                            onImportLocalMedia()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("导入 Download/vivi 中的视频与图片")
+                    }
                 }
             },
             confirmButton = {
                 TextButton(onClick = { showDownloadSettings = false }) {
                     Text("完成")
                 }
+            },
+        )
+    }
+
+    val deleteIds = pendingDeleteIds
+    if (deleteIds != null) {
+        DownloadDeleteChoiceDialog(
+            itemCount = deleteIds.size,
+            onDismiss = { pendingDeleteIds = null },
+            onDeleteRecordOnly = {
+                onDeleteItems(deleteIds, false)
+                pendingDeleteIds = null
+                clearSelection()
+            },
+            onDeleteWithFiles = {
+                onDeleteItems(deleteIds, true)
+                pendingDeleteIds = null
+                clearSelection()
             },
         )
     }

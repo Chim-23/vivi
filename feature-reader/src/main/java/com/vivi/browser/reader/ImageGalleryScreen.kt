@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -38,8 +39,9 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.GridView
+import com.vivi.browser.download.DownloadUrlButtonUi
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -79,6 +81,8 @@ fun ImageGalleryScreen(
     gallery: ImageGalleryState,
     onBack: () -> Unit,
     onDownloadImage: (String) -> Unit,
+    onOpenDownloads: (String) -> Unit = {},
+    downloadButtonUi: (String) -> DownloadUrlButtonUi = { DownloadUrlButtonUi() },
     onIgnoreImage: (GalleryImage, pageIndex: Int, rulesToAdd: Set<String>) -> Unit,
 ) {
     val images = gallery.images
@@ -175,13 +179,12 @@ fun ImageGalleryScreen(
                     .padding(horizontal = ViviSpacing.sm),
             )
             if (gallery.allowDownload) {
-                IconButton(onClick = { onDownloadImage(currentImage.url) }) {
-                    Icon(
-                        Icons.Filled.Download,
-                        contentDescription = "下载图片",
-                        tint = Color.White,
-                    )
-                }
+                GalleryDownloadIconButton(
+                    ui = downloadButtonUi(currentImage.url),
+                    imageUrl = currentImage.url,
+                    onDownload = { onDownloadImage(currentImage.url) },
+                    onOpenDownloads = onOpenDownloads,
+                )
             }
             IconButton(onClick = { showGridSheet = true }) {
                 Icon(
@@ -257,6 +260,7 @@ fun ImageGalleryScreen(
                     key = { _, img -> GalleryImageExtractor.galleryUrlDedupeKey(img.url) },
                 ) { index, image ->
                     val selected = index == pagerState.currentPage
+                    val downloaded = downloadButtonUi(image.url).completed
                     val borderMod = if (selected) {
                         Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(8.dp))
                     } else {
@@ -301,6 +305,22 @@ fun ImageGalleryScreen(
                                 )
                             },
                         )
+                        if (downloaded) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(4.dp)
+                                    .background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(50))
+                                    .padding(2.dp),
+                            ) {
+                                Icon(
+                                    Icons.Filled.CheckCircle,
+                                    contentDescription = "已下载",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
                     }
                 }
             }

@@ -27,7 +27,8 @@ fun DownloadItemActionDialog(
     item: DownloadListItem,
     onDismiss: () -> Unit,
     onRename: () -> Unit,
-    onDelete: () -> Unit,
+    onDeleteRecordOnly: () -> Unit,
+    onDeleteWithFiles: () -> Unit,
     onMultiSelect: () -> Unit,
 ) {
     Dialog(onDismissRequest = onDismiss) {
@@ -58,13 +59,58 @@ fun DownloadItemActionDialog(
                 ) {
                     Text("多选", modifier = Modifier.fillMaxWidth())
                 }
-                if (item.canOpenFile) {
+                TextButton(
+                    onClick = onDeleteRecordOnly,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("仅删除记录", modifier = Modifier.fillMaxWidth())
+                }
+                if (item.canOpenFile || item.status in listOf("running", "queued", "paused", "transcoding", "failed")) {
                     TextButton(
-                        onClick = onDelete,
+                        onClick = onDeleteWithFiles,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text("删除", modifier = Modifier.fillMaxWidth())
+                        Text("删除记录与本地文件", modifier = Modifier.fillMaxWidth())
                     }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    TextButton(onClick = onDismiss) {
+                        Text("取消")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun DownloadDeleteChoiceDialog(
+    itemCount: Int,
+    onDismiss: () -> Unit,
+    onDeleteRecordOnly: () -> Unit,
+    onDeleteWithFiles: () -> Unit,
+) {
+    val label = if (itemCount > 1) "这 $itemCount 项" else "此项"
+    Dialog(onDismissRequest = onDismiss) {
+        Card(shape = RoundedCornerShape(16.dp)) {
+            Column(
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text("删除下载", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    "可选择只从列表移除 $label，或同时删除本地文件。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                TextButton(onClick = onDeleteRecordOnly, modifier = Modifier.fillMaxWidth()) {
+                    Text("仅删除记录", modifier = Modifier.fillMaxWidth())
+                }
+                TextButton(onClick = onDeleteWithFiles, modifier = Modifier.fillMaxWidth()) {
+                    Text("删除记录与本地文件", modifier = Modifier.fillMaxWidth())
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),

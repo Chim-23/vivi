@@ -1067,11 +1067,32 @@ class BrowserViewModel @Inject constructor(
         }
     }
 
-    fun deleteDownloads(ids: Set<Long>) {
+    fun deleteDownloads(ids: Set<Long>, removeLocalFiles: Boolean = true) {
         if (ids.isEmpty()) return
         viewModelScope.launch {
-            val count = downloadHelper.deleteDownloads(ids.toList())
-            notifyBrief(if (count > 0) "已删除 $count 项" else "删除失败")
+            val count = downloadHelper.deleteDownloads(ids.toList(), removeLocalFiles)
+            when {
+                count <= 0 -> notifyBrief("删除失败")
+                removeLocalFiles -> notifyBrief("已删除 $count 项（含本地文件）")
+                else -> notifyBrief("已移除 $count 条记录，本地文件已保留")
+            }
+        }
+    }
+
+    fun importLocalMediaFromDownloadFolder() {
+        viewModelScope.launch {
+            val result = downloadHelper.importLocalMediaFromDownloadDir()
+            when {
+                result.imported == 0 && result.skippedDuplicate == 0 && result.skippedOther == 0 ->
+                    notifyBrief("Download/vivi 中未发现可导入的视频或图片")
+                else -> {
+                    val parts = buildList {
+                        if (result.imported > 0) add("新增 ${result.imported} 条")
+                        if (result.skippedDuplicate > 0) add("重复跳过 ${result.skippedDuplicate}")
+                    }
+                    notifyBrief(parts.joinToString("，").ifBlank { "没有新文件可导入" })
+                }
+            }
         }
     }
 

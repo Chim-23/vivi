@@ -30,4 +30,5 @@ dependencies {
     implementation(libs.media3.database)
     implementation(libs.kotlinx.coroutines.android)
     implementation(project(":core-design"))
+    implementation(project(":core-download"))
 }

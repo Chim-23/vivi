@@ -67,22 +67,27 @@ class DownloadHelper @Inject constructor(
     fun openViviDownloadFolder(): Boolean =
         DownloadFileActions.openViviFolder(context)
 
-    suspend fun deleteDownloads(ids: List<Long>): Int {
+    suspend fun deleteDownloads(ids: List<Long>, removeLocalFiles: Boolean = true): Int {
         if (ids.isEmpty()) return 0
         val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
         val entries = downloadDao.getByIds(ids)
         for (entry in entries) {
-            if (entry.systemDownloadId > 0L) {
-                runCatching { dm.remove(entry.systemDownloadId) }
-            }
-            val file = DownloadFileActions.resolveFile(entry.filePath, entry.fileName)
-            if (file.isFile) {
-                runCatching { file.delete() }
+            if (removeLocalFiles) {
+                if (entry.systemDownloadId > 0L) {
+                    runCatching { dm.remove(entry.systemDownloadId) }
+                }
+                val file = DownloadFileActions.resolveFile(entry.filePath, entry.fileName)
+                if (file.isFile) {
+                    runCatching { file.delete() }
+                }
             }
         }
         downloadDao.deleteByIds(entries.map { it.id })
         return entries.size
     }
+
+    suspend fun importLocalMediaFromDownloadDir(): LocalDownloadMediaImportResult =
+        LocalDownloadMediaImport.importFromDownloadDir(downloadDao)
 
     fun enqueue(url: String, userAgent: String?, fileName: String?, referer: String? = null) {
         val name = fileName ?: Uri.parse(url).lastPathSegment ?: "download"

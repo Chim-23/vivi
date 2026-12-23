@@ -69,6 +69,9 @@ interface DownloadDao {
     @Query("SELECT * FROM downloads ORDER BY createdAt DESC")
     fun observeAll(): Flow<List<DownloadEntity>>
 
+    @Query("SELECT * FROM downloads")
+    suspend fun listAll(): List<DownloadEntity>
+
     @Query(
         "SELECT * FROM downloads WHERE status IN ('queued', 'running', 'pending', 'paused', 'transcoding')",
     )

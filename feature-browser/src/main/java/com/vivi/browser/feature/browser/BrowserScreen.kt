@@ -94,9 +94,8 @@ import com.vivi.browser.feature.browser.ui.UrlListScreen
 import com.vivi.browser.feature.browser.ui.SettingsScreen
 import com.vivi.browser.feature.browser.ui.TabSwitcherScreen
 import com.vivi.browser.feature.browser.ui.DraggableVideoFab
+import com.vivi.browser.download.downloadButtonUiForUrl
 import com.vivi.browser.feature.browser.ui.VideoDownloadButtonUi
-import com.vivi.browser.feature.browser.ui.downloadButtonUiForUrl
-import com.vivi.browser.player.PlayerDownloadButtonUi
 import com.vivi.browser.feature.browser.ui.BrowserMenuSheet
 import com.vivi.browser.feature.browser.ui.WelcomeHomeOverlay
 import com.vivi.browser.web.ExternalUriBlockRules
@@ -402,6 +401,7 @@ fun BrowserScreen(
                     onDeleteItems = viewModel::deleteDownloads,
                     onOpenViviFolder = viewModel::openViviDownloadFolder,
                     onRenameItem = viewModel::renameDownload,
+                    onImportLocalMedia = viewModel::importLocalMediaFromDownloadFolder,
                 )
             }
         }
@@ -507,6 +507,8 @@ fun BrowserScreen(
                 onDownloadImage = { url ->
                     viewModel.requestImageDownload(url, gallery.sourceUrl)
                 },
+                onOpenDownloads = { url -> viewModel.showDownloads(url) },
+                downloadButtonUi = { url -> downloadItems.downloadButtonUiForUrl(url) },
                 onIgnoreImage = viewModel::ignoreGalleryImage,
             )
         }
@@ -530,7 +532,7 @@ fun BrowserScreen(
                 onOpenDownloads = { videoUrl ->
                     viewModel.showDownloads(videoUrl)
                 },
-                downloadButtonUi = { url -> downloadItems.toPlayerDownloadButtonUi(url) },
+                downloadButtonUi = { url -> downloadItems.downloadButtonUiForUrl(url) },
                 playbackSettings = PlayerPlaybackSettings(
                     longPressSpeed = state.playerLongPressSpeed,
                     seekRangeFraction = state.playerSeekRangeFraction,
@@ -854,16 +856,6 @@ private fun SearchEngineRow(
     }
 }
 
-private fun List<com.vivi.browser.download.DownloadListItem>.toPlayerDownloadButtonUi(
-    url: String,
-): PlayerDownloadButtonUi {
-    val ui = downloadButtonUiForUrl(url)
-    return PlayerDownloadButtonUi(
-        progressLabel = ui.progressLabel,
-        completed = ui.completed,
-    )
-}
-
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun VideoPickerRow(
@@ -978,19 +970,21 @@ private fun VideoRowDownloadButton(
                     tint = MaterialTheme.colorScheme.primary,
                 )
             }
-            ui.progressLabel != null -> {
-                Text(
-                    text = ui.progressLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
             else -> {
-                Icon(
-                    Icons.Default.Download,
-                    contentDescription = "下载",
-                    modifier = Modifier.size(iconSize),
-                )
+                val label = ui.progressLabel
+                if (label != null) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                } else {
+                    Icon(
+                        Icons.Default.Download,
+                        contentDescription = "下载",
+                        modifier = Modifier.size(iconSize),
+                    )
+                }
             }
         }
     }

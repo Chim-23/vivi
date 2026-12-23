@@ -30,6 +30,7 @@ dependencies {
     implementation(libs.compose.material.icons)
     implementation(libs.compose.ui.tooling.preview)
     implementation(project(":core-design"))
+    implementation(project(":core-download"))
     implementation(libs.jsoup)
     debugImplementation(libs.compose.ui.tooling)
 }
