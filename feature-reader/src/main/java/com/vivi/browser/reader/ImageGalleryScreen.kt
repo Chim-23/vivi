@@ -84,6 +84,7 @@ fun ImageGalleryScreen(
     onOpenDownloads: (String) -> Unit = {},
     downloadButtonUi: (String) -> DownloadUrlButtonUi = { DownloadUrlButtonUi() },
     onIgnoreImage: (GalleryImage, pageIndex: Int, rulesToAdd: Set<String>) -> Unit,
+    resolveBlobToLocalFile: suspend (String) -> String? = { null },
 ) {
     val images = gallery.images
     val pagerState = rememberPagerState(
@@ -142,6 +143,7 @@ fun ImageGalleryScreen(
                 image = images[page],
                 gallery = gallery,
                 zoom = zoomStates[page],
+                resolveBlobToLocalFile = resolveBlobToLocalFile,
                 onTapClose = onBack,
                 onLoadError = { message ->
                     loadErrorsByUrl = loadErrorsByUrl + (images[page].url to message)
@@ -387,14 +389,13 @@ private fun GalleryZoomPage(
     image: GalleryImage,
     gallery: ImageGalleryState,
     zoom: GalleryZoomState,
+    resolveBlobToLocalFile: suspend (String) -> String?,
     onTapClose: () -> Unit,
     onLoadError: (String) -> Unit,
     onShowInfo: () -> Unit,
     onLongPress: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val imageRequest = buildGalleryImageRequest(LocalContext.current, image.url, gallery)
-
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -437,27 +438,27 @@ private fun GalleryZoomPage(
             },
         contentAlignment = Alignment.Center,
     ) {
-        SubcomposeAsyncImage(
-            model = imageRequest,
-            imageLoader = GalleryImageLoader.get(LocalContext.current),
-            contentDescription = image.alt,
+        val imageModifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                scaleX = zoom.scale
+                scaleY = zoom.scale
+                translationX = zoom.offset.x
+                translationY = zoom.offset.y
+            }
+        GalleryBlobOrNetworkImage(
+            image = image,
+            gallery = gallery,
+            modifier = imageModifier,
             contentScale = ContentScale.Fit,
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    scaleX = zoom.scale
-                    scaleY = zoom.scale
-                    translationX = zoom.offset.x
-                    translationY = zoom.offset.y
-                },
+            resolveBlobToLocalFile = resolveBlobToLocalFile,
+            onLoadError = onLoadError,
             loading = {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = Color.White)
                 }
             },
-            error = {
-                val err = (painter.state as? AsyncImagePainter.State.Error)
-                    ?.result?.throwable?.let { it.message ?: it::class.java.simpleName }
+            errorPanel = { err ->
                 if (err != null) {
                     LaunchedEffect(err) { onLoadError(err) }
                 }

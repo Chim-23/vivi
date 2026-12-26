@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -39,7 +40,7 @@ import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.PlaylistPlay
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
@@ -66,6 +67,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -80,10 +84,16 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
+import androidx.media3.ui.R as Media3UiR
 
 import com.vivi.browser.download.DownloadUrlButtonUi
 
 typealias PlayerDownloadButtonUi = DownloadUrlButtonUi
+
+/** 右侧列表等与 Exo 底栏视觉接近的叠层图标尺寸 */
+private val PlayerSideChromeIconSize = 26.dp
+
+private val PlayerFullscreenIconSize = 30.dp
 
 @OptIn(ExperimentalFoundationApi::class)
 @androidx.annotation.OptIn(UnstableApi::class)
@@ -125,6 +135,16 @@ fun NativePlayerScreen(
     var playlistInfoItem by remember { mutableStateOf<PlayerVideoItem?>(null) }
     var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
     val clipboard = LocalClipboardManager.current
+    val layoutDirection = LocalLayoutDirection.current
+    val cutoutPadding = WindowInsets.displayCutout.asPaddingValues()
+    val landscapeSymmetricHorizontalPadding = if (isLandscape) {
+        maxOf(
+            cutoutPadding.calculateLeftPadding(layoutDirection),
+            cutoutPadding.calculateRightPadding(layoutDirection),
+        )
+    } else {
+        0.dp
+    }
     LaunchedEffect(controlsVisible, orientationLocked) {
         if (!controlsVisible || orientationLocked) showPlaylist = false
     }
@@ -276,6 +296,21 @@ fun NativePlayerScreen(
     val lockButtonVisible = (!orientationLocked && composeChromeVisible) ||
         (orientationLocked && lockChromeVisible)
     val fullscreenButtonVisible = composeChromeVisible && !isLandscape
+    val density = LocalDensity.current
+    val defaultChromeHorizontalInset =
+        dimensionResource(Media3UiR.dimen.exo_small_icon_horizontal_margin)
+    var chromeHorizontalInset by remember { mutableStateOf(defaultChromeHorizontalInset) }
+    val cutoutChromePadding = if (isLandscape) {
+        Modifier
+    } else {
+        Modifier.windowInsetsPadding(WindowInsets.displayCutout)
+    }
+    fun syncChromeHorizontalInset(playerView: PlayerView) {
+        playerView.post {
+            val insetPx = playerView.measureSettingsButtonEndInsetPx() ?: return@post
+            chromeHorizontalInset = with(density) { insetPx.toDp() }
+        }
+    }
     fun keepPlayerChromeVisible() {
         if (!orientationLocked) {
             playerViewRef?.showController()
@@ -285,7 +320,8 @@ fun NativePlayerScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black),
+            .background(Color.Black)
+            .padding(horizontal = landscapeSymmetricHorizontalPadding),
     ) {
         AndroidView(
             factory = { ctx ->
@@ -314,6 +350,7 @@ fun NativePlayerScreen(
                 playerViewRef = playerView
                 playerView.player = player
                 playerView.applyPlayerViewChromeTweaks()
+                syncChromeHorizontalInset(playerView)
                 if (orientationLocked) {
                     playerView.hideController()
                 }
@@ -321,6 +358,7 @@ fun NativePlayerScreen(
                     PlayerView.ControllerVisibilityListener { visibility ->
                         if (visibility == View.VISIBLE) {
                             playerView.applyPlayerViewChromeTweaks()
+                            syncChromeHorizontalInset(playerView)
                         }
                         controlsVisible = !orientationLocked && visibility == View.VISIBLE
                     },
@@ -376,7 +414,7 @@ fun NativePlayerScreen(
             exit = fadeOut(),
             modifier = Modifier
                 .align(Alignment.CenterStart)
-                .padding(start = 12.dp),
+                .padding(start = chromeHorizontalInset),
         ) {
             IconButton(
                 onClick = {
@@ -407,9 +445,8 @@ fun NativePlayerScreen(
             modifier = Modifier.align(Alignment.TopStart),
         ) {
             Row(
-                modifier = Modifier
-                    .windowInsetsPadding(WindowInsets.displayCutout)
-                    .padding(horizontal = 4.dp, vertical = 8.dp),
+                modifier = cutoutChromePadding
+                    .padding(start = chromeHorizontalInset, top = 8.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = exitLandscapeOrDismiss) {
@@ -436,8 +473,8 @@ fun NativePlayerScreen(
             exit = fadeOut(),
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .windowInsetsPadding(WindowInsets.displayCutout)
-                .padding(end = 4.dp, top = 8.dp),
+                .then(cutoutChromePadding)
+                .padding(end = chromeHorizontalInset, top = 8.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 PlayerDownloadIconButton(
@@ -480,15 +517,16 @@ fun NativePlayerScreen(
             exit = fadeOut(),
             modifier = Modifier
                 .align(Alignment.CenterEnd)
-                .padding(end = 12.dp),
+                .padding(end = chromeHorizontalInset),
         ) {
             IconButton(onClick = {
                 keepPlayerChromeVisible()
                 showPlaylist = !showPlaylist
             }) {
                 Icon(
-                    Icons.Default.PlaylistPlay,
+                    Icons.Default.Menu,
                     contentDescription = "视频列表",
+                    modifier = Modifier.size(PlayerSideChromeIconSize),
                     tint = if (showPlaylist) {
                         MaterialTheme.colorScheme.primary
                     } else {
@@ -504,7 +542,7 @@ fun NativePlayerScreen(
             exit = fadeOut(),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 12.dp, bottom = 72.dp),
+                .padding(end = chromeHorizontalInset, bottom = 72.dp),
         ) {
             IconButton(
                 onClick = {
@@ -515,6 +553,7 @@ fun NativePlayerScreen(
                 Icon(
                     Icons.Default.Fullscreen,
                     contentDescription = "横屏全屏",
+                    modifier = Modifier.size(PlayerFullscreenIconSize),
                     tint = Color.White,
                 )
             }

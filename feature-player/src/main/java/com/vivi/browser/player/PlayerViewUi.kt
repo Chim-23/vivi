@@ -27,8 +27,28 @@ internal fun PlayerView.hideBottomControlsBackground() {
 }
 
 @UnstableApi
+internal fun PlayerView.hideDuplicateFullscreenButtons() {
+    findViewById<View>(Media3UiR.id.exo_fullscreen)?.visibility = View.GONE
+    findViewById<View>(Media3UiR.id.exo_minimal_fullscreen)?.visibility = View.GONE
+}
+
+/** 与 [exo_settings] 右边缘到 PlayerView 右边缘的距离（px），用于对齐 Compose 叠层按钮。 */
+@UnstableApi
+internal fun PlayerView.measureSettingsButtonEndInsetPx(): Int? {
+    val settings = findViewById<View>(Media3UiR.id.exo_settings) ?: return null
+    if (settings.visibility != View.VISIBLE || width == 0) return null
+    val settingsOffset = IntArray(2)
+    settings.getLocationInWindow(settingsOffset)
+    val playerOffset = IntArray(2)
+    getLocationInWindow(playerOffset)
+    val settingsRightInPlayer = settingsOffset[0] + settings.width - playerOffset[0]
+    return (width - settingsRightInPlayer).coerceAtLeast(0)
+}
+
+@UnstableApi
 internal fun PlayerView.applyPlayerViewChromeTweaks() {
     hideCenterPlaybackControls()
     hideControllerBackgroundScrim()
     hideBottomControlsBackground()
+    hideDuplicateFullscreenButtons()
 }

@@ -509,6 +509,13 @@ fun BrowserScreen(
                 onOpenDownloads = { url -> viewModel.showDownloads(url) },
                 downloadButtonUi = { url -> downloadItems.downloadButtonUiForUrl(url) },
                 onIgnoreImage = viewModel::ignoreGalleryImage,
+                resolveBlobToLocalFile = { url ->
+                    kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+                        viewModel.resolveBlobImageForGallery(url) { result ->
+                            if (cont.isActive) cont.resumeWith(Result.success(result))
+                        }
+                    }
+                },
             )
         }
 

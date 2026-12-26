@@ -15,6 +15,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -46,7 +47,12 @@ class DownloadHelper @Inject constructor(
     }
 
     fun observeDownloadItems(): Flow<List<DownloadListItem>> =
-        combine(downloadDao.observeAll(), fileExistenceRefreshTick()) { list, _ ->
+        combine(
+            downloadDao.observeAll().onStart {
+                downloadDao.deleteCorruptInlineUrls()
+            },
+            fileExistenceRefreshTick(),
+        ) { list, _ ->
             list.map(::toListItem)
         }
 
@@ -181,7 +187,9 @@ class DownloadHelper @Inject constructor(
                     fileName,
                     fallback = ImageUrls.suggestFileName(url, convertToJpeg),
                 )
-                if (convertToJpeg) {
+                if (InlineImageSave.isInlineSource(url)) {
+                    downloadInlineImage(url, name, convertToJpeg)
+                } else if (convertToJpeg) {
                     downloadAsJpeg(url, referer, userAgent ?: userAgentDefault, name)
                 } else {
                     enqueue(url, userAgent, name, referer)
@@ -248,6 +256,25 @@ class DownloadHelper @Inject constructor(
         if (!file.renameTo(target)) return "重命名失败"
         downloadDao.updateFileLocation(id, sanitized, target.absolutePath)
         return null
+    }
+
+    private suspend fun downloadInlineImage(
+        sourceUrl: String,
+        name: String,
+        convertToJpeg: Boolean,
+    ): String = withContext(Dispatchers.IO) {
+        val saved = InlineImageSave.saveToDownloads(context, sourceUrl, name, convertToJpeg).getOrThrow()
+        downloadDao.insert(
+            DownloadEntity(
+                url = InlineImageSave.STORED_URL_MARKER,
+                filePath = saved.absolutePath,
+                fileName = saved.name,
+                status = "completed",
+                totalBytes = saved.length(),
+                downloadedBytes = saved.length(),
+            ),
+        )
+        "图片已保存：${saved.absolutePath}"
     }
 
     private suspend fun downloadAsJpeg(

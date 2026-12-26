@@ -98,4 +98,8 @@ interface DownloadDao {
 
     @Query("DELETE FROM downloads WHERE id IN (:ids)")
     suspend fun deleteByIds(ids: List<Long>)
+
+    /** 曾误写入整段 data URL 会导致启动读库 OOM。 */
+    @Query("DELETE FROM downloads WHERE length(url) > :maxLen OR url LIKE 'data:image%' OR url LIKE 'blob:%'")
+    suspend fun deleteCorruptInlineUrls(maxLen: Int = 2048)
 }
