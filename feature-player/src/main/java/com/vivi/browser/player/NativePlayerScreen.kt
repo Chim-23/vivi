@@ -1,7 +1,10 @@
 package com.vivi.browser.player
 
+import android.content.res.Configuration
+import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import androidx.activity.compose.BackHandler
 import android.widget.FrameLayout
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -32,6 +35,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.PlayArrow
@@ -51,6 +55,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
@@ -58,6 +64,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
@@ -108,9 +115,12 @@ fun NativePlayerScreen(
     val hasMultiple = items.size > 1
     var showPlaylist by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(false) }
+    var landscapePlayback by rememberSaveable { mutableStateOf(false) }
     var orientationLocked by remember { mutableStateOf(false) }
     var lockChromeVisible by remember { mutableStateOf(false) }
     var showSpeedMenu by remember { mutableStateOf(false) }
+    val isLandscape =
+        LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     var gestureHud by remember { mutableStateOf<PlayerGestureHud?>(null) }
     var playlistInfoItem by remember { mutableStateOf<PlayerVideoItem?>(null) }
     var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
@@ -130,8 +140,19 @@ fun NativePlayerScreen(
         }
     }
 
+    val onDismissUpdated = rememberUpdatedState(onDismiss)
+    val exitLandscapeOrDismiss: () -> Unit = {
+        if (landscapePlayback || isLandscape) {
+            landscapePlayback = false
+        } else {
+            onDismissUpdated.value()
+        }
+    }
+
+    BackHandler(onBack = exitLandscapeOrDismiss)
+
     if (!suspended) {
-        VideoPlaybackOrientationEffect(orientationLocked)
+        VideoPlaybackOrientationEffect(landscapePlayback, orientationLocked)
         VideoPlaybackImmersiveEffect()
     }
 
@@ -254,6 +275,7 @@ fun NativePlayerScreen(
     val composeChromeVisible = !orientationLocked && controlsVisible
     val lockButtonVisible = (!orientationLocked && composeChromeVisible) ||
         (orientationLocked && lockChromeVisible)
+    val fullscreenButtonVisible = composeChromeVisible && !isLandscape
     fun keepPlayerChromeVisible() {
         if (!orientationLocked) {
             playerViewRef?.showController()
@@ -267,7 +289,12 @@ fun NativePlayerScreen(
     ) {
         AndroidView(
             factory = { ctx ->
-                PlayerView(ctx).apply {
+                (
+                    LayoutInflater.from(ctx).inflate(
+                        R.layout.vivi_player_view,
+                        null,
+                    ) as PlayerView
+                    ).apply {
                     layoutParams = FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -279,19 +306,22 @@ fun NativePlayerScreen(
                     controllerShowTimeoutMs = 0
                     setShowFastForwardButton(true)
                     setShowRewindButton(true)
-                    hideCenterPlaybackControls()
+                    applyPlayerViewChromeTweaks()
                     hideController()
                 }
             },
             update = { playerView ->
                 playerViewRef = playerView
                 playerView.player = player
-                playerView.hideCenterPlaybackControls()
+                playerView.applyPlayerViewChromeTweaks()
                 if (orientationLocked) {
                     playerView.hideController()
                 }
                 playerView.setControllerVisibilityListener(
                     PlayerView.ControllerVisibilityListener { visibility ->
+                        if (visibility == View.VISIBLE) {
+                            playerView.applyPlayerViewChromeTweaks()
+                        }
                         controlsVisible = !orientationLocked && visibility == View.VISIBLE
                     },
                 )
@@ -382,7 +412,7 @@ fun NativePlayerScreen(
                     .padding(horizontal = 4.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = onDismiss) {
+                IconButton(onClick = exitLandscapeOrDismiss) {
                     Icon(
                         Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "返回",
@@ -464,6 +494,28 @@ fun NativePlayerScreen(
                     } else {
                         Color.White
                     },
+                )
+            }
+        }
+
+        AnimatedVisibility(
+            visible = fullscreenButtonVisible,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 12.dp, bottom = 72.dp),
+        ) {
+            IconButton(
+                onClick = {
+                    landscapePlayback = true
+                    keepPlayerChromeVisible()
+                },
+            ) {
+                Icon(
+                    Icons.Default.Fullscreen,
+                    contentDescription = "横屏全屏",
+                    tint = Color.White,
                 )
             }
         }

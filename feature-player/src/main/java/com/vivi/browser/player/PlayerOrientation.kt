@@ -5,10 +5,13 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import android.os.Build
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -25,24 +28,38 @@ internal fun Context.findActivity(): Activity? {
     return null
 }
 
-/** 播放时随传感器旋转；锁定时固定当前方向；关闭后回到竖屏浏览。 */
+/** 锁定时固定当前方向；未锁时竖屏，或按全屏进入横屏；关闭播放器后回到竖屏浏览（不随传感器自动旋转）。 */
 @Composable
-fun VideoPlaybackOrientationEffect(orientationLocked: Boolean) {
+fun VideoPlaybackOrientationEffect(
+    landscapePlayback: Boolean,
+    orientationLocked: Boolean,
+) {
     val context = LocalContext.current
-  val activity = remember(context) { context.findActivity() }
-  DisposableEffect(activity) {
+    val activity = remember(context) { context.findActivity() }
+    DisposableEffect(activity) {
         onDispose {
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         }
     }
-    LaunchedEffect(activity, orientationLocked) {
+    LaunchedEffect(activity, landscapePlayback, orientationLocked) {
         val act = activity ?: return@LaunchedEffect
-        act.requestedOrientation = if (orientationLocked) {
-            ActivityInfo.SCREEN_ORIENTATION_LOCKED
-        } else {
-            ActivityInfo.SCREEN_ORIENTATION_SENSOR
+        act.prepareSmoothOrientationChange()
+        act.requestedOrientation = when {
+            orientationLocked -> ActivityInfo.SCREEN_ORIENTATION_LOCKED
+            landscapePlayback -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            else -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         }
     }
+}
+
+/** 使用系统旋转过渡，减轻横竖屏切换时的跳变、割裂感。 */
+private fun Activity.prepareSmoothOrientationChange() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+    val window = window ?: return
+    val attrs = window.attributes
+    if (attrs.rotationAnimation == WindowManager.LayoutParams.ROTATION_ANIMATION_CROSSFADE) return
+    attrs.rotationAnimation = WindowManager.LayoutParams.ROTATION_ANIMATION_CROSSFADE
+    window.attributes = attrs
 }
 
 /** 播放时视频铺满屏幕（含状态栏区域）；横屏同时隐藏导航栏。 */
@@ -51,7 +68,15 @@ fun VideoPlaybackImmersiveEffect() {
     val context = LocalContext.current
     val activity = context.findActivity() as? ComponentActivity ?: return
     val orientation = LocalConfiguration.current.orientation
-    DisposableEffect(orientation) {
+    DisposableEffect(activity) {
+        onDispose {
+            val window = activity.window
+            WindowCompat.setDecorFitsSystemWindows(window, true)
+            val controller = WindowCompat.getInsetsController(window, window.decorView)
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+    SideEffect {
         val window = activity.window
         WindowCompat.setDecorFitsSystemWindows(window, false)
         val controller = WindowCompat.getInsetsController(window, window.decorView)
@@ -63,9 +88,6 @@ fun VideoPlaybackImmersiveEffect() {
         }
         controller.systemBarsBehavior =
             WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        onDispose {
-            controller.show(WindowInsetsCompat.Type.systemBars())
-        }
     }
 }
 

@@ -1081,17 +1081,26 @@ class BrowserViewModel @Inject constructor(
 
     fun importLocalMediaFromDownloadFolder() {
         viewModelScope.launch {
-            val result = downloadHelper.importLocalMediaFromDownloadDir()
-            when {
-                result.imported == 0 && result.skippedDuplicate == 0 && result.skippedOther == 0 ->
-                    notifyBrief("Download/vivi 中未发现可导入的视频或图片")
-                else -> {
-                    val parts = buildList {
-                        if (result.imported > 0) add("新增 ${result.imported} 条")
-                        if (result.skippedDuplicate > 0) add("重复跳过 ${result.skippedDuplicate}")
-                    }
-                    notifyBrief(parts.joinToString("，").ifBlank { "没有新文件可导入" })
+            notifyLocalMediaImportResult(downloadHelper.importLocalMediaFromDownloadDir())
+        }
+    }
+
+    fun importLocalMediaFromFolderTree(treeUri: android.net.Uri) {
+        viewModelScope.launch {
+            notifyLocalMediaImportResult(downloadHelper.importLocalMediaFromFolderTree(treeUri))
+        }
+    }
+
+    private fun notifyLocalMediaImportResult(result: com.vivi.browser.download.LocalDownloadMediaImportResult) {
+        when {
+            result.imported == 0 && result.skippedDuplicate == 0 && result.skippedOther == 0 ->
+                notifyBrief("所选目录中未发现可导入的视频或图片")
+            else -> {
+                val parts = buildList {
+                    if (result.imported > 0) add("新增 ${result.imported} 条")
+                    if (result.skippedDuplicate > 0) add("重复跳过 ${result.skippedDuplicate}")
                 }
+                notifyBrief(parts.joinToString("，").ifBlank { "没有新文件可导入" })
             }
         }
     }

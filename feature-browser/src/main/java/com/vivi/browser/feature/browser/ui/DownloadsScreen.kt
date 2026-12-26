@@ -1,6 +1,10 @@
 package com.vivi.browser.feature.browser.ui
 
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -22,6 +26,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -48,10 +54,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -61,6 +70,7 @@ import com.vivi.browser.design.ViviSpacing
 import com.vivi.browser.download.DownloadListItem
 import com.vivi.browser.download.DownloadListThumbnailBlurMode
 import com.vivi.browser.download.ImageUrls
+import com.vivi.browser.download.MediaStorageAccess
 import com.vivi.browser.download.VideoUrls
 import com.vivi.browser.web.VideoUrlKeys
 import java.text.SimpleDateFormat
@@ -107,14 +117,45 @@ fun DownloadsScreen(
     onOpenViviFolder: () -> Unit,
     onRenameItem: (DownloadListItem, String) -> Unit,
     onImportLocalMedia: () -> Unit,
+    onImportLocalMediaFromFolder: (Uri) -> Unit,
 ) {
+    val context = LocalContext.current
+    val readPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { grants ->
+        if (grants.values.all { it }) onImportLocalMedia()
+    }
+    val folderTreeLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            context.contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION,
+            )
+        }
+        onImportLocalMediaFromFolder(uri)
+    }
+    fun importFromViviFolder() {
+        val perms = MediaStorageAccess.requiredReadPermissions()
+        when {
+            perms.isEmpty() || MediaStorageAccess.hasReadAccess(context) -> onImportLocalMedia()
+            else -> readPermissionLauncher.launch(perms)
+        }
+    }
     var selectionMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf(setOf<Long>()) }
     var longPressItem by remember { mutableStateOf<DownloadListItem?>(null) }
     var renameTarget by remember { mutableStateOf<DownloadListItem?>(null) }
     var showDownloadSettings by remember { mutableStateOf(false) }
     var pendingDeleteIds by remember { mutableStateOf<Set<Long>?>(null) }
-    var listTab by remember { mutableStateOf(DownloadListTab.All) }
+    val downloadTabs = DownloadListTab.entries
+    val pagerState = rememberPagerState(
+        initialPage = 0,
+        pageCount = { downloadTabs.size },
+    )
+    val scope = rememberCoroutineScope()
 
     fun clearSelection() {
         selectionMode = false
@@ -130,10 +171,6 @@ fun DownloadsScreen(
         if (selectionMode) clearSelection() else onBack()
     }
 
-    val filteredItems = remember(items, listTab) {
-        items.filter { it.matchesTab(listTab) }
-    }
-    val groups = remember(filteredItems) { groupByDay(filteredItems) }
     val highlightKey = remember(highlightVideoUrl) {
         highlightVideoUrl?.takeIf { it.isNotBlank() }?.let { VideoUrlKeys.dedupeKey(it) }
     }
@@ -145,13 +182,13 @@ fun DownloadsScreen(
                 ?.id
         }
     }
-    val listState = rememberLazyListState()
 
-    LaunchedEffect(highlightItemId, groups) {
+    LaunchedEffect(highlightItemId, items) {
         val id = highlightItemId ?: return@LaunchedEffect
-        val index = lazyIndexForDownloadId(groups, id)
-        if (index >= 0) {
-            runCatching { listState.animateScrollToItem(index) }
+        val item = items.find { it.id == id } ?: return@LaunchedEffect
+        val page = downloadTabs.indexOfFirst { item.matchesTab(it) }
+        if (page >= 0) {
+            pagerState.scrollToPage(page)
         }
     }
 
@@ -206,63 +243,87 @@ fun DownloadsScreen(
         if (!selectionMode) {
             val pageBackground = MaterialTheme.colorScheme.background
             TabRow(
-                selectedTabIndex = listTab.ordinal,
+                selectedTabIndex = pagerState.currentPage,
                 containerColor = pageBackground,
             ) {
-                DownloadListTab.entries.forEach { tab ->
+                downloadTabs.forEachIndexed { index, tab ->
                     Tab(
-                        selected = listTab == tab,
-                        onClick = { listTab = tab },
+                        selected = pagerState.currentPage == index,
+                        onClick = {
+                            scope.launch {
+                                pagerState.animateScrollToPage(index)
+                            }
+                        },
                         text = { Text(tab.label) },
                     )
                 }
             }
         }
-        if (filteredItems.isEmpty()) {
-            Text(
-                listTab.emptyHint,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = ViviSpacing.lg, vertical = ViviSpacing.md),
-            )
-        } else {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize(),
-            ) {
-                groups.forEach { group ->
-                    item(key = "hdr_${group.dayStartMillis}") {
-                        Text(
-                            group.header,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier
-                                .padding(horizontal = DownloadListHorizontalInset)
-                                .padding(top = ViviSpacing.md, bottom = ViviSpacing.xs),
-                        )
-                    }
-                    items(group.items, key = { it.id }) { item ->
-                        DownloadRow(
-                            item = item,
-                            showThumbnail = showThumbnails,
-                            thumbnailBlurMode = thumbnailBlurMode,
-                            flashHighlight = highlightItemId != null && item.id == highlightItemId && highlightKey != null,
-                            selectionMode = selectionMode,
-                            selected = item.id in selectedIds,
-                            onClick = {
-                                if (selectionMode) {
-                                    toggleSelect(item.id)
-                                } else if (tapToOpen && item.canOpenFile) {
-                                    onOpenFile(item)
-                                }
-                            },
-                            onLongClick = { longPressItem = item },
-                            onOpenFile = { onOpenFile(item) },
-                            onOpenFolder = { onOpenFolder(item) },
-                        )
-                    }
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier.fillMaxSize(),
+            userScrollEnabled = !selectionMode,
+        ) { page ->
+            val tab = downloadTabs[page]
+            val filteredItems = remember(items, tab) {
+                items.filter { it.matchesTab(tab) }
+            }
+            val groups = remember(filteredItems) { groupByDay(filteredItems) }
+            val listState = rememberLazyListState()
+            LaunchedEffect(highlightItemId, groups, page) {
+                val id = highlightItemId ?: return@LaunchedEffect
+                if (groups.none { group -> group.items.any { it.id == id } }) return@LaunchedEffect
+                val index = lazyIndexForDownloadId(groups, id)
+                if (index >= 0) {
+                    runCatching { listState.animateScrollToItem(index) }
                 }
-                item { Spacer(modifier = Modifier.height(ViviSpacing.lg)) }
+            }
+            if (filteredItems.isEmpty()) {
+                Text(
+                    tab.emptyHint,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = ViviSpacing.lg, vertical = ViviSpacing.md),
+                )
+            } else {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    groups.forEach { group ->
+                        item(key = "hdr_${group.dayStartMillis}") {
+                            Text(
+                                group.header,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .padding(horizontal = DownloadListHorizontalInset)
+                                    .padding(top = ViviSpacing.md, bottom = ViviSpacing.xs),
+                            )
+                        }
+                        items(group.items, key = { it.id }) { item ->
+                            DownloadRow(
+                                item = item,
+                                showThumbnail = showThumbnails,
+                                thumbnailBlurMode = thumbnailBlurMode,
+                                flashHighlight = highlightItemId != null && item.id == highlightItemId && highlightKey != null,
+                                selectionMode = selectionMode,
+                                selected = item.id in selectedIds,
+                                onClick = {
+                                    if (selectionMode) {
+                                        toggleSelect(item.id)
+                                    } else if (tapToOpen && item.canOpenFile) {
+                                        onOpenFile(item)
+                                    }
+                                },
+                                onLongClick = { longPressItem = item },
+                                onOpenFile = { onOpenFile(item) },
+                                onOpenFolder = { onOpenFolder(item) },
+                            )
+                        }
+                    }
+                    item { Spacer(modifier = Modifier.height(ViviSpacing.lg)) }
+                }
             }
         }
     }
@@ -317,11 +378,20 @@ fun DownloadsScreen(
                     TextButton(
                         onClick = {
                             showDownloadSettings = false
-                            onImportLocalMedia()
+                            importFromViviFolder()
                         },
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text("导入 Download/vivi 中的视频与图片")
+                        Text("导入 Download/vivi 文件夹（含子目录）")
+                    }
+                    TextButton(
+                        onClick = {
+                            showDownloadSettings = false
+                            folderTreeLauncher.launch(null)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("选择文件夹导入全部视频与图片")
                     }
                 }
             },

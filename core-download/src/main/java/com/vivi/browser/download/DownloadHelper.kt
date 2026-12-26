@@ -87,7 +87,10 @@ class DownloadHelper @Inject constructor(
     }
 
     suspend fun importLocalMediaFromDownloadDir(): LocalDownloadMediaImportResult =
-        LocalDownloadMediaImport.importFromDownloadDir(downloadDao)
+        LocalDownloadMediaImport.importFromDownloadDir(context, downloadDao)
+
+    suspend fun importLocalMediaFromFolderTree(treeUri: Uri): LocalDownloadMediaImportResult =
+        LocalDownloadMediaImport.importFromDocumentTree(context, treeUri, downloadDao)
 
     fun enqueue(url: String, userAgent: String?, fileName: String?, referer: String? = null) {
         val name = fileName ?: Uri.parse(url).lastPathSegment ?: "download"
@@ -362,8 +365,8 @@ class DownloadHelper @Inject constructor(
     }
 
     private fun toListItem(entity: DownloadEntity): DownloadListItem {
-        val file = DownloadFileActions.resolveFile(entity.filePath, entity.fileName)
-        val fileDeleted = entity.status == "completed" && !file.isFile
+        val fileDeleted = entity.status == "completed" &&
+            !DownloadFileActions.completedFileExists(context, entity.filePath, entity.fileName)
         val displayStatus = if (fileDeleted) "deleted" else entity.status
 
         val progress = when (displayStatus) {
@@ -395,7 +398,8 @@ class DownloadHelper @Inject constructor(
         } else {
             formatSizeLabel(entity.downloadedBytes, entity.totalBytes, entity.status)
         }
-        val done = entity.status == "completed" && file.isFile
+        val done = entity.status == "completed" &&
+            DownloadFileActions.completedFileExists(context, entity.filePath, entity.fileName)
         return DownloadListItem(
             id = entity.id,
             url = entity.url,

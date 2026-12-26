@@ -18,6 +18,7 @@ android {
 
 dependencies {
     implementation(libs.androidx.core.ktx)
+    implementation("androidx.documentfile:documentfile:1.0.1")
     implementation(project(":core-data"))
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
