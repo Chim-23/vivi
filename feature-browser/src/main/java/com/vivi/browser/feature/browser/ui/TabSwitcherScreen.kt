@@ -2,6 +2,7 @@ package com.vivi.browser.feature.browser.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,17 +38,31 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.vivi.browser.design.ViviHomeWordmark
 import com.vivi.browser.design.ViviRadius
 import com.vivi.browser.design.ViviSpacing
 import com.vivi.browser.feature.browser.BrowserViewModel
 import com.vivi.browser.web.BrowserTab
+import com.vivi.browser.web.isViviWelcomeUrl
 
 /** 竖屏预览：高宽比 16:9 → Compose 的 width/height = 9:16 */
 private const val TAB_PREVIEW_ASPECT = 9f / 16f
+
+private fun BrowserTab.isBlankTabPage(): Boolean =
+    url.isBlank() || url == "about:blank"
+
+private fun BrowserTab.switcherCardTitle(): String = when {
+    url.isViviWelcomeUrl() -> "欢迎页"
+    isBlankTabPage() -> "空白页"
+    title.isNotBlank() && title != "about:blank" -> title
+    else -> url
+}
 
 @Composable
 fun TabSwitcherScreen(
@@ -58,6 +73,11 @@ fun TabSwitcherScreen(
     val snapshotRevision by TabSnapshotStore.revision.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) {
+        tabs.forEach { tab ->
+            if (tab.url.isViviWelcomeUrl() || tab.isBlankTabPage()) {
+                TabSnapshotStore.remove(tab.id)
+            }
+        }
         viewModel.captureActiveTabSnapshot()
     }
 
@@ -112,14 +132,12 @@ private fun TabSwitcherCard(
     onSelect: () -> Unit,
     onClose: () -> Unit,
 ) {
-    val title = when {
-        tab.title.isNotBlank() -> tab.title
-        tab.url.isBlank() -> "空白标签"
-        else -> tab.url
-    }
+    val title = tab.switcherCardTitle()
+    val whiteTabCard = tab.url.isViviWelcomeUrl() || tab.isBlankTabPage()
     val snapshot = remember(tab.id, snapshotRevision) {
         TabSnapshotStore.get(tab.id)
     }
+    val showSnapshot = snapshot != null && !whiteTabCard
 
     Card(
         modifier = Modifier
@@ -127,10 +145,10 @@ private fun TabSwitcherCard(
             .clickable(onClick = onSelect),
         shape = ViviRadius.card,
         colors = CardDefaults.cardColors(
-            containerColor = if (selected) {
-                MaterialTheme.colorScheme.primaryContainer
-            } else {
-                MaterialTheme.colorScheme.surface
+            containerColor = when {
+                whiteTabCard -> Color.White
+                selected -> MaterialTheme.colorScheme.primaryContainer
+                else -> MaterialTheme.colorScheme.surface
             },
         ),
         border = if (selected) {
@@ -147,19 +165,39 @@ private fun TabSwitcherCard(
                     .aspectRatio(TAB_PREVIEW_ASPECT)
                     .clip(RoundedCornerShape(topStart = ViviRadius.md, topEnd = ViviRadius.md)),
             ) {
-                if (snapshot != null) {
-                    Image(
-                        bitmap = snapshot,
-                        contentDescription = null,
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Crop,
-                    )
-                } else {
-                    Surface(
-                        modifier = Modifier.fillMaxSize(),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
+                when {
+                    tab.url.isViviWelcomeUrl() -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.White),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            ViviHomeWordmark(modifier = Modifier.scale(0.36f))
+                        }
+                    }
+                    showSnapshot -> {
+                        Image(
+                            bitmap = snapshot!!,
+                            contentDescription = null,
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop,
+                        )
+                    }
+                    tab.isBlankTabPage() -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.White),
+                        )
+                    }
+                    else -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.White),
+                            contentAlignment = Alignment.Center,
+                        ) {
                             Text(
                                 text = title.take(1).uppercase(),
                                 style = MaterialTheme.typography.headlineMedium,
@@ -172,7 +210,7 @@ private fun TabSwitcherCard(
                     Surface(
                         onClick = onClose,
                         modifier = Modifier
-                            .align(Alignment.TopStart)
+                            .align(Alignment.TopEnd)
                             .padding(4.dp)
                             .size(28.dp),
                         shape = ViviRadius.chip,

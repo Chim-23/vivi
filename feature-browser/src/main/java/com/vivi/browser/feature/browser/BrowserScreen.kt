@@ -104,6 +104,7 @@ import com.vivi.browser.web.ExternalUriBlockRules
 import com.vivi.browser.web.HomePageModes
 import com.vivi.browser.web.isPlaceholderHome
 import com.vivi.browser.web.isViviWelcomeUrl
+import com.vivi.browser.web.usesWhiteBrowserCanvas
 import com.vivi.browser.web.normalizeTabPageUrl
 import com.vivi.browser.feature.browser.ui.TabWebView
 import com.vivi.browser.feature.browser.ui.VideoThumbnail
@@ -276,12 +277,25 @@ fun BrowserScreen(
     var omniboxImeLift by remember { mutableStateOf(false) }
     val imeBottom = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
     val chromeImeBottom = if (omniboxImeLift) imeBottom else 0.dp
+    val activeTabUrl = state.activeTab?.url.orEmpty()
+    val whiteBrowserCanvas =
+        activeTabUrl.usesWhiteBrowserCanvas() &&
+            !fullscreenCover &&
+            state.videoUrl == null
 
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding(),
-    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (whiteBrowserCanvas) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.White),
+            )
+        }
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding(),
+        ) {
         Box(modifier = Modifier.fillMaxSize()) {
             state.activeTab?.let { tab ->
                 key(tab.id) {
@@ -581,6 +595,7 @@ fun BrowserScreen(
                 .padding(bottom = toastBottomPadding)
                 .wrapContentSize(),
         )
+        }
     }
 
     if (state.showBrowserMenu) {

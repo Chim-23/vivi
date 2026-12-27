@@ -4,13 +4,11 @@ import android.content.Context
 import android.media.AudioManager
 import android.os.SystemClock
 import android.view.ViewConfiguration
-import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -183,7 +181,7 @@ internal fun PlayerGestureOverlay(
                             showHud(
                                 PlayerGestureHud(
                                     kind = PlayerHudKind.Speed,
-                                    label = "倍速播放",
+                                    label = "倍速",
                                     valueText = "${formatSpeed(longPressSpeed)}x",
                                 ),
                             )
@@ -311,9 +309,6 @@ internal fun PlayerGestureHudBanner(
             if (hud.label.isBlank()) hud.valueText else "${hud.label} ${hud.valueText}",
             color = Color.White,
             style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier
-                .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
-                .padding(horizontal = 16.dp, vertical = 10.dp),
         )
     }
 }

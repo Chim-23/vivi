@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
@@ -26,6 +25,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -109,7 +109,7 @@ fun BrowserMenuSheet(
             Spacer(modifier = Modifier.height(ViviSpacing.lg))
             MenuActionRow(
                 items = listOf(
-                    MenuActionItem("加书签", Icons.Filled.Bookmark, onAddBookmark, enabled = addBookmarkEnabled),
+                    MenuActionItem("添加书签", Icons.Filled.Star, onAddBookmark, enabled = addBookmarkEnabled),
                     MenuActionItem(
                         label = "阅读",
                         icon = Icons.AutoMirrored.Filled.MenuBook,
@@ -272,20 +272,12 @@ private fun MenuActionCell(item: MenuActionItem) {
                 },
             ),
     ) {
-        Box(
-            modifier = Modifier
-                .size(48.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = item.icon,
-                contentDescription = item.label,
-                modifier = Modifier.size(24.dp),
-                tint = tint,
-            )
-        }
+        Icon(
+            imageVector = item.icon,
+            contentDescription = item.label,
+            modifier = Modifier.size(28.dp),
+            tint = tint,
+        )
         Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = item.label,

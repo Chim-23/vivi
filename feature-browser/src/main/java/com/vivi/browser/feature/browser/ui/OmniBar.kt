@@ -1,5 +1,6 @@
 package com.vivi.browser.feature.browser.ui
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -22,7 +23,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -45,7 +45,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -57,6 +61,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.vivi.browser.design.ViviElevation
 import com.vivi.browser.design.ViviRadius
@@ -65,8 +70,10 @@ import com.vivi.browser.design.ViviSpacing
 /** 与 Material 图标外轮廓对齐的可见高度 */
 private val OmniChromeVisualHeight = 22.dp
 private val OmniChromeIconSize = 22.dp
-private val OmniChromeTabShape = RoundedCornerShape(5.dp)
-private val OmniChromeTabBorder = 0.5.dp
+private val OmniChromeTabShape = RoundedCornerShape(4.dp)
+private val OmniChromeTabBoxSize = 19.dp
+private val OmniChromeHomeIconSize = 21.dp
+private val OmniChromeTabBorder = 1.5.dp
 /** 无边框图标的外侧点击区域（视觉仍按 [OmniChromeVisualHeight]） */
 private val OmniChromeIconTouchWidth = 32.dp
 
@@ -123,16 +130,18 @@ fun OmniBar(
                 .height(ViviSpacing.omniHeight)
                 .padding(start = ViviSpacing.xs, end = ViviSpacing.xs),
         ) {
-            OmniChromeIconAction(
+            OmniChromeHomeAction(
                 onClick = {
                     focusManager.clearFocus(force = true)
                     keyboard?.hide()
                     onHome()
                 },
-                icon = Icons.Filled.Home,
-                description = "返回主页",
             )
-            Box(modifier = Modifier.weight(1f)) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = ViviSpacing.xs),
+            ) {
                 if (value.text.isEmpty() && !focused) {
                     Text(
                         text = "搜索或输入网址",
@@ -242,15 +251,86 @@ fun OmniBar(
 }
 
 @Composable
+private fun OmniChromeHomeAction(onClick: () -> Unit) {
+    val tint = MaterialTheme.colorScheme.onSurface
+    Box(
+        modifier = Modifier
+            .height(maxOf(OmniChromeVisualHeight, OmniChromeHomeIconSize))
+            .widthIn(min = OmniChromeIconTouchWidth)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            )
+            .semantics { contentDescription = "返回主页" },
+        contentAlignment = Alignment.Center,
+    ) {
+        OmniChromeHomeIcon(
+            modifier = Modifier.size(OmniChromeHomeIconSize),
+            color = tint,
+        )
+    }
+}
+
+/** 线宽与 [OmniChromeTabBorder] 一致的首页图标 */
+@Composable
+private fun OmniChromeHomeIcon(
+    modifier: Modifier = Modifier,
+    color: Color,
+) {
+    Canvas(modifier = modifier) {
+        val strokeWidth = OmniChromeTabBorder.toPx()
+        val stroke = Stroke(
+            width = strokeWidth,
+            cap = StrokeCap.Round,
+            join = StrokeJoin.Round,
+        )
+        val w = size.width
+        val h = size.height
+        val side = minOf(w, h)
+        val pad = side * 0.14f
+        val apexY = pad
+        val shoulderY = h * 0.40f
+        val bottomY = h - pad
+        val leftX = pad
+        val rightX = w - pad
+        val midX = w * 0.5f
+
+        val shell = Path().apply {
+            moveTo(midX, apexY)
+            lineTo(rightX, shoulderY)
+            lineTo(rightX, bottomY)
+            lineTo(leftX, bottomY)
+            lineTo(leftX, shoulderY)
+            close()
+        }
+        drawPath(shell, color, style = stroke)
+
+        val doorW = side * 0.26f
+        val doorH = side * 0.30f
+        val doorLeft = midX - doorW / 2f
+        val doorTop = bottomY - doorH
+        val door = Path().apply {
+            moveTo(doorLeft, bottomY)
+            lineTo(doorLeft, doorTop)
+            lineTo(doorLeft + doorW, doorTop)
+            lineTo(doorLeft + doorW, bottomY)
+        }
+        drawPath(door, color, style = stroke)
+    }
+}
+
+@Composable
 private fun OmniChromeIconAction(
     onClick: () -> Unit,
     icon: ImageVector,
     description: String,
     iconTint: Color = MaterialTheme.colorScheme.onSurface,
+    iconSize: Dp = OmniChromeIconSize,
 ) {
     Box(
         modifier = Modifier
-            .height(OmniChromeVisualHeight)
+            .height(maxOf(OmniChromeVisualHeight, iconSize))
             .widthIn(min = OmniChromeIconTouchWidth)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -263,7 +343,7 @@ private fun OmniChromeIconAction(
         Icon(
             imageVector = icon,
             contentDescription = null,
-            modifier = Modifier.size(OmniChromeIconSize),
+            modifier = Modifier.size(iconSize),
             tint = iconTint,
         )
     }
@@ -274,11 +354,11 @@ private fun OmniChromeTabAction(
     tabCount: Int,
     onClick: () -> Unit,
 ) {
-    val borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.75f)
+    val borderColor = MaterialTheme.colorScheme.onSurface
     Box(
         modifier = Modifier
-            .height(OmniChromeVisualHeight)
-            .defaultMinSize(minWidth = OmniChromeVisualHeight)
+            .height(OmniChromeTabBoxSize)
+            .defaultMinSize(minWidth = OmniChromeTabBoxSize)
             .clip(OmniChromeTabShape)
             .border(OmniChromeTabBorder, borderColor, OmniChromeTabShape)
             .clickable(
@@ -286,7 +366,7 @@ private fun OmniChromeTabAction(
                 indication = null,
                 onClick = onClick,
             )
-            .padding(horizontal = 5.dp),
+            .padding(horizontal = 4.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(

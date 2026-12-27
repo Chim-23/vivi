@@ -2,6 +2,7 @@ package com.vivi.browser.player
 
 import android.graphics.Color
 import android.view.View
+import android.view.ViewGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.R as Media3UiR
@@ -30,19 +31,28 @@ internal fun PlayerView.hideBottomControlsBackground() {
 internal fun PlayerView.hideDuplicateFullscreenButtons() {
     findViewById<View>(Media3UiR.id.exo_fullscreen)?.visibility = View.GONE
     findViewById<View>(Media3UiR.id.exo_minimal_fullscreen)?.visibility = View.GONE
+    findViewById<View>(Media3UiR.id.exo_overflow_show)?.visibility = View.GONE
+    findViewById<View>(Media3UiR.id.exo_overflow_hide)?.visibility = View.GONE
 }
 
-/** 与 [exo_settings] 右边缘到 PlayerView 右边缘的距离（px），用于对齐 Compose 叠层按钮。 */
+/** 底栏最右侧可见按钮右缘到 PlayerView 右缘（px），与 Compose 叠层右对齐。 */
 @UnstableApi
-internal fun PlayerView.measureSettingsButtonEndInsetPx(): Int? {
-    val settings = findViewById<View>(Media3UiR.id.exo_settings) ?: return null
-    if (settings.visibility != View.VISIBLE || width == 0) return null
-    val settingsOffset = IntArray(2)
-    settings.getLocationInWindow(settingsOffset)
+internal fun PlayerView.measureBottomChromeEndInsetPx(): Int? {
+    val basic = findViewById<ViewGroup>(Media3UiR.id.exo_basic_controls) ?: return null
+    if (width == 0) return null
     val playerOffset = IntArray(2)
     getLocationInWindow(playerOffset)
-    val settingsRightInPlayer = settingsOffset[0] + settings.width - playerOffset[0]
-    return (width - settingsRightInPlayer).coerceAtLeast(0)
+    var rightmostInPlayer = -1
+    for (i in 0 until basic.childCount) {
+        val child = basic.getChildAt(i)
+        if (child.visibility != View.VISIBLE) continue
+        val loc = IntArray(2)
+        child.getLocationInWindow(loc)
+        val right = loc[0] + child.width - playerOffset[0]
+        if (right > rightmostInPlayer) rightmostInPlayer = right
+    }
+    if (rightmostInPlayer < 0) return null
+    return (width - rightmostInPlayer).coerceAtLeast(0)
 }
 
 @UnstableApi

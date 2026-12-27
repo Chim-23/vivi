@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -306,9 +307,15 @@ fun NativePlayerScreen(
         Modifier.windowInsetsPadding(WindowInsets.displayCutout)
     }
     fun syncChromeHorizontalInset(playerView: PlayerView) {
+        // 控制条未完成布局时量到的是「设置」等非最右按钮，inset 偏大，叠层会先靠左再跳到右侧
         playerView.post {
-            val insetPx = playerView.measureSettingsButtonEndInsetPx() ?: return@post
-            chromeHorizontalInset = with(density) { insetPx.toDp() }
+            playerView.post {
+                val insetPx = playerView.measureBottomChromeEndInsetPx() ?: return@post
+                val measured = with(density) { insetPx.toDp() }
+                if (measured != chromeHorizontalInset) {
+                    chromeHorizontalInset = measured
+                }
+            }
         }
     }
     fun keepPlayerChromeVisible() {
@@ -405,7 +412,11 @@ fun NativePlayerScreen(
 
         PlayerGestureHudBanner(
             hud = gestureHud,
-            modifier = Modifier.align(Alignment.Center),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .windowInsetsPadding(WindowInsets.displayCutout)
+                .padding(top = 52.dp),
         )
 
         AnimatedVisibility(

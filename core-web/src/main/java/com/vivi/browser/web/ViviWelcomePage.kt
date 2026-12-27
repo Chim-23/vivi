@@ -9,7 +9,11 @@ fun String.isViviWelcomeUrl(): Boolean =
         this.startsWith("$WELCOME_SCHEME/") ||
         this.contains("vivi.local")
 
-fun String.isBlankTabUrl(): Boolean = isBlank()
+fun String.isBlankTabUrl(): Boolean = isBlank() || this == "about:blank"
+
+/** 欢迎页 / 空白页：浏览区与状态栏区域使用纯白底 */
+fun String.usesWhiteBrowserCanvas(): Boolean =
+    isViviWelcomeUrl() || isBlank() || this == "about:blank"
 
 /** 地址栏展示用：欢迎页不显示内部占位 URL */
 fun String.omniboxDisplayUrl(): String = if (isViviWelcomeUrl()) "" else this
@@ -28,7 +32,7 @@ fun WebView.loadViviWelcome() {
         <!DOCTYPE html><html><head><meta charset="utf-8"/>
         <meta name="viewport" content="width=device-width,initial-scale=1"/>
         <title>Vivi</title>
-        <style>html,body{margin:0;height:100%;background:#f5f6f8}</style>
+        <style>html,body{margin:0;height:100%;background:#ffffff}</style>
         </head><body></body></html>
         """.trimIndent(),
         "text/html",
