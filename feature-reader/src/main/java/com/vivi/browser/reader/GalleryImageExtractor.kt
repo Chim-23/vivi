@@ -42,6 +42,15 @@ object GalleryImageExtractor {
         RegexOption.IGNORE_CASE,
     )
 
+    /** @2x / _3x 等多倍图，多为图标、表情包，不进入看图列表 */
+    private val retinaDensityUrlRegex = Regex(
+        """(?:@|[_.-])[23]x(?:[.@/?&#]|$)|/[23]x/""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    fun isRetinaDensityAssetUrl(url: String): Boolean =
+        retinaDensityUrlRegex.containsMatchIn(url)
+
     private val lazyAttrNames = listOf(
         "data-src",
         "data-original",
@@ -76,6 +85,7 @@ object GalleryImageExtractor {
                         continue
                     }
                     if (placeholderUrlRegex.containsMatchIn(url)) continue
+                    if (isRetinaDensityAssetUrl(url)) continue
                     if (GalleryImageFilter.matchesUrl(url, alt, userBlockRules)) continue
                     add(
                         GalleryImage(
@@ -307,7 +317,8 @@ object GalleryImageExtractor {
         return candidates.firstOrNull { url ->
             url.isNotBlank() &&
                 url.startsWith("http", ignoreCase = true) &&
-                !placeholderUrlRegex.containsMatchIn(url)
+                !placeholderUrlRegex.containsMatchIn(url) &&
+                !isRetinaDensityAssetUrl(url)
         }
     }
 
@@ -334,7 +345,9 @@ object GalleryImageExtractor {
         val re = Regex("""url\(\s*['"]?([^'")]+)['"]?\s*\)""", RegexOption.IGNORE_CASE)
         return re.findAll(style).mapNotNull { match ->
             absUrl(match.groupValues[1], baseUrl).takeIf {
-                it.startsWith("http", ignoreCase = true) && !placeholderUrlRegex.containsMatchIn(it)
+                it.startsWith("http", ignoreCase = true) &&
+                    !placeholderUrlRegex.containsMatchIn(it) &&
+                    !isRetinaDensityAssetUrl(it)
             }
         }.toList()
     }
@@ -348,6 +361,7 @@ object GalleryImageExtractor {
     }
 
     private fun isLikelyContentImage(url: String, hintBlob: String, width: Int, height: Int): Boolean {
+        if (isRetinaDensityAssetUrl(url)) return false
         if (adHintRegex.containsMatchIn(url)) return false
         if (hintBlob.isNotBlank() && adHintRegex.containsMatchIn(hintBlob)) return false
         if (width in 1..79 || height in 1..79) return false
@@ -358,6 +372,10 @@ object GalleryImageExtractor {
         (function(){
           var adRe = /(?:^|[^a-z0-9])(?:ads?|banners?|sponsor|promo|tracking|pixel|sprite|logos?|icons?|avatars?|emoji|favicon|badge|qr(?:code)?|spinner|loading|btns?|buttons?|share|social)(?:[^a-z0-9]|$)/i;
           var placeholderRe = /(?:^data:)|(?:1x1|spacer|blank|transparent|placeholder|loading\.gif|ajax-loader)/i;
+          var retinaRe = /(?:@|[_.-])[23]x(?:[.@/?&#]|$)|\/[23]x\//i;
+          function isRetinaAsset(url) {
+            return !!url && retinaRe.test(url);
+          }
           var lazyAttrs = [
             'data-src','data-original','data-lazy-src','data-lazy','data-url','data-echo',
             'data-actualsrc','data-actual-src','data-big','data-large','data-src-retina',
@@ -396,7 +414,7 @@ object GalleryImageExtractor {
             if (/^data:image\//i.test(url)) {
               return !/(?:1x1|spacer|blank|transparent|placeholder|loading\.gif|ajax-loader)/i.test(url);
             }
-            return /^https?:/i.test(url) && !placeholderRe.test(url);
+            return /^https?:/i.test(url) && !placeholderRe.test(url) && !isRetinaAsset(url);
           }
           function dedupeKey(url) {
             if (!url) return '';
@@ -506,6 +524,10 @@ object GalleryImageExtractor {
           var seed = /*SEED_URL*/"";
           var adRe = /(?:^|[^a-z0-9])(?:ads?|banners?|sponsor|promo|tracking|pixel|sprite|logos?|icons?|avatars?|emoji|favicon|badge|qr(?:code)?|spinner|loading|btns?|buttons?|share|social)(?:[^a-z0-9]|$)/i;
           var placeholderRe = /(?:^data:)|(?:1x1|spacer|blank|transparent|placeholder|loading\.gif|ajax-loader)/i;
+          var retinaRe = /(?:@|[_.-])[23]x(?:[.@/?&#]|$)|\/[23]x\//i;
+          function isRetinaAsset(url) {
+            return !!url && retinaRe.test(url);
+          }
           var lazyAttrs = [
             'data-src','data-original','data-lazy-src','data-lazy','data-url','data-echo',
             'data-actualsrc','data-actual-src','data-big','data-large','data-src-retina',
@@ -541,7 +563,7 @@ object GalleryImageExtractor {
             if (/^data:image\//i.test(url)) {
               return !/(?:1x1|spacer|blank|transparent|placeholder|loading\.gif|ajax-loader)/i.test(url);
             }
-            return /^https?:/i.test(url) && !placeholderRe.test(url);
+            return /^https?:/i.test(url) && !placeholderRe.test(url) && !isRetinaAsset(url);
           }
           function dedupeKey(url) {
             if (!url) return '';
@@ -621,6 +643,10 @@ object GalleryImageExtractor {
           var seed = /*SEED_URL*/"";
           var adRe = /(?:^|[^a-z0-9])(?:ads?|banners?|sponsor|promo|tracking|pixel|sprite|logos?|icons?|avatars?|emoji|favicon|badge|qr(?:code)?|spinner|loading|btns?|buttons?|share|social)(?:[^a-z0-9]|$)/i;
           var placeholderRe = /(?:^data:)|(?:1x1|spacer|blank|transparent|placeholder|loading\.gif|ajax-loader)/i;
+          var retinaRe = /(?:@|[_.-])[23]x(?:[.@/?&#]|$)|\/[23]x\//i;
+          function isRetinaAsset(url) {
+            return !!url && retinaRe.test(url);
+          }
           var lazyAttrs = [
             'data-src','data-original','data-lazy-src','data-lazy','data-url','data-echo',
             'data-actualsrc','data-actual-src','data-big','data-large','data-src-retina',
@@ -658,7 +684,7 @@ object GalleryImageExtractor {
             if (/^data:image\//i.test(url)) {
               return !/(?:1x1|spacer|blank|transparent|placeholder|loading\.gif|ajax-loader)/i.test(url);
             }
-            return /^https?:/i.test(url) && !placeholderRe.test(url);
+            return /^https?:/i.test(url) && !placeholderRe.test(url) && !isRetinaAsset(url);
           }
           function dedupeKey(url) {
             if (!url) return '';
