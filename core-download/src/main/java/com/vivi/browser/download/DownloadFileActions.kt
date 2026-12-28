@@ -14,7 +14,12 @@ import java.io.File
 object DownloadFileActions {
     private const val AUTHORITY_SUFFIX = ".fileprovider"
 
+    fun isContentPath(filePath: String): Boolean = filePath.startsWith("content://")
+
     fun resolveFile(filePath: String, fileName: String): File {
+        if (isContentPath(filePath)) {
+            error("content URI 请使用 localPlaybackUri / completedFileExists")
+        }
         if (filePath.startsWith("/")) return File(filePath)
         return File(
             Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
@@ -30,9 +35,22 @@ object DownloadFileActions {
 
     /** 内置播放器用的可读 URI（优先 content:// FileProvider，便于 ExoPlayer 读本地文件）。 */
     fun localPlaybackUri(context: Context, filePath: String, fileName: String): String? {
+        if (isContentPath(filePath)) {
+            return filePath.takeIf { completedFileExists(context, filePath, fileName) }
+        }
         val file = resolveFile(filePath, fileName)
         if (!file.isFile) return null
         return fileProviderUri(context, file)?.toString()
+    }
+
+    fun completedFileExists(context: Context, filePath: String, fileName: String): Boolean {
+        if (isContentPath(filePath)) {
+            return runCatching {
+                context.contentResolver.openAssetFileDescriptor(Uri.parse(filePath), "r")?.close()
+                true
+            }.getOrDefault(false)
+        }
+        return resolveFile(filePath, fileName).isFile
     }
 
     fun openCompletedFile(context: Context, filePath: String, fileName: String): Boolean {
@@ -43,6 +61,13 @@ object DownloadFileActions {
     }
 
     fun openImageFile(context: Context, filePath: String, fileName: String): Boolean {
+        if (isContentPath(filePath)) {
+            val uri = Uri.parse(filePath)
+            if (!completedFileExists(context, filePath, fileName)) return false
+            val mime = guessImageMime(fileName)
+            if (launchViewIntent(context, uri, mime, "查看图片")) return true
+            return launchViewIntent(context, uri, "image/*", "查看图片")
+        }
         val file = resolveFile(filePath, fileName)
         if (!file.isFile) return false
         val uri = fileProviderUri(context, file) ?: return false
@@ -52,6 +77,13 @@ object DownloadFileActions {
     }
 
     fun openVideoFile(context: Context, filePath: String, fileName: String): Boolean {
+        if (isContentPath(filePath)) {
+            val uri = Uri.parse(filePath)
+            if (!completedFileExists(context, filePath, fileName)) return false
+            val mime = guessVideoMime(fileName)
+            if (launchViewIntent(context, uri, mime, "播放视频")) return true
+            return launchViewIntent(context, uri, "video/*", "播放视频")
+        }
         val file = resolveFile(filePath, fileName)
         if (!file.isFile) return false
         val uri = fileProviderUri(context, file) ?: return false

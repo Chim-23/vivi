@@ -1,5 +1,7 @@
 package com.vivi.browser.feature.browser.ui
 
+import android.os.Handler
+import android.os.Looper
 import android.view.ViewGroup
 import android.webkit.DownloadListener
 import android.webkit.WebView
@@ -31,6 +33,7 @@ import com.vivi.browser.web.BrowserTab
 import com.vivi.browser.web.ViviWebChromeClient
 import com.vivi.browser.web.ViviWebViewClient
 import com.vivi.browser.web.WebNavigationHolder
+import com.vivi.browser.web.WebPageImageResolver
 import com.vivi.browser.web.attachImageInteraction
 import com.vivi.browser.web.attachVideoBridge
 import com.vivi.browser.web.configureForBrowsing
@@ -237,6 +240,77 @@ object ReaderWebViewHolder {
         onResult: (List<GalleryImage>) -> Unit,
     ) {
         extractGalleryImagesInternal(tabId, userBlockRules, seedUrl = null, onResult)
+    }
+
+    /**
+     * 将长按/点击得到的地址转为看图器可加载的 URL（`blob:` → `data:image/...`）。
+     */
+    fun resolveImageUrlForGallery(
+        tabId: String,
+        imageUrl: String,
+        onResult: (String?) -> Unit,
+    ) {
+        val target = imageUrl.trim()
+        val runResolve = Runnable {
+            val wv = map[tabId]
+            if (wv == null || target.isBlank()) {
+                onResult(null)
+                return@Runnable
+            }
+            if (WebPageImageResolver.isGalleryLoadable(target)) {
+                onResult(target)
+                return@Runnable
+            }
+            if (!WebPageImageResolver.needsInWebViewResolve(target)) {
+                onResult(target)
+                return@Runnable
+            }
+            startBlobResolveInWebView(wv, target, onResult)
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            runResolve.run()
+        } else {
+            Handler(Looper.getMainLooper()).post(runResolve)
+        }
+    }
+
+    private fun startBlobResolveInWebView(
+        wv: WebView,
+        target: String,
+        onResult: (String?) -> Unit,
+    ) {
+        fun finishDataUrl(dataUrl: String?) {
+            val raw = dataUrl?.trim().orEmpty()
+            if (!WebPageImageResolver.isInlineDisplayable(raw)) {
+                onResult(null)
+                return
+            }
+            onResult(WebPageImageResolver.finalizeDataUrlForGallery(wv.context, raw))
+        }
+        wv.evaluateJavascript(WebPageImageResolver.buildSyncCanvasDataUrlScript(target)) { json ->
+            val sync = json?.trim()?.decodeJsString().orEmpty()
+            if (WebPageImageResolver.isInlineDisplayable(sync)) {
+                finishDataUrl(sync)
+                return@evaluateJavascript
+            }
+            val bridgeName = "ViviBlobImg${System.nanoTime()}"
+            val timeoutHandler = Handler(Looper.getMainLooper())
+            lateinit var timeoutRunnable: Runnable
+            val bridge = WebViewBlobImageChunkBridge(wv, bridgeName) { displayUrl ->
+                timeoutHandler.removeCallbacks(timeoutRunnable)
+                if (displayUrl != null && WebPageImageResolver.isGalleryLoadable(displayUrl)) {
+                    onResult(displayUrl)
+                } else {
+                    onResult(null)
+                }
+            }
+            timeoutRunnable = Runnable { bridge.deliverOnce(null) }
+            bridge.install()
+            timeoutHandler.postDelayed(timeoutRunnable, 30_000L)
+            wv.evaluateJavascript(WebPageImageResolver.buildChunkedFetchScript(target, bridgeName)) {
+                // 结果由 JavascriptInterface 异步回传
+            }
+        }
     }
 
     /** 点击网页图片：在正文扫描结果上合并全页相似图补扫。 */

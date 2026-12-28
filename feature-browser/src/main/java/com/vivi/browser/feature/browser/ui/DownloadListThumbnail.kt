@@ -1,6 +1,7 @@
 package com.vivi.browser.feature.browser.ui
 
 import android.graphics.BitmapFactory
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -40,6 +41,7 @@ fun DownloadListThumbnail(
     val context = LocalContext.current
     val localPath = remember(item.id, item.filePath, item.fileName, item.canOpenFile) {
         if (!item.canOpenFile) return@remember null
+        if (DownloadFileActions.isContentPath(item.filePath)) return@remember null
         val file = DownloadFileActions.resolveFile(item.filePath, item.fileName)
         file.takeIf { it.isFile }?.absolutePath
     }
@@ -57,6 +59,8 @@ fun DownloadListThumbnail(
     ) {
         when {
             isImage && localPath != null -> DownloadLocalImageThumb(path = localPath, blurThumbnail = blurThumbnail)
+            isImage && localUri != null && DownloadFileActions.isContentPath(item.filePath) ->
+                DownloadLocalImageThumb(path = localUri, blurThumbnail = blurThumbnail)
             !isImage && localUri != null -> {
                 PlayerVideoThumbnail(
                     videoUrl = localUri,
@@ -74,11 +78,18 @@ fun DownloadListThumbnail(
 
 @Composable
 private fun DownloadLocalImageThumb(path: String, blurThumbnail: Boolean) {
+    val context = LocalContext.current
     var bitmap by remember(path) { mutableStateOf<ImageBitmap?>(null) }
     LaunchedEffect(path) {
         bitmap = withContext(Dispatchers.IO) {
             runCatching {
-                BitmapFactory.decodeFile(path)?.asImageBitmap()
+                if (path.startsWith("content://")) {
+                    val stream = context.contentResolver.openInputStream(Uri.parse(path))
+                        ?: return@runCatching null
+                    stream.use { BitmapFactory.decodeStream(it) }?.asImageBitmap()
+                } else {
+                    BitmapFactory.decodeFile(path)?.asImageBitmap()
+                }
             }.getOrNull()
         }
     }

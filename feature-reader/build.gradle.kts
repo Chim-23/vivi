@@ -31,6 +31,7 @@ dependencies {
     implementation(libs.compose.ui.tooling.preview)
     implementation(project(":core-design"))
     implementation(project(":core-download"))
+    implementation(project(":core-web"))
     implementation(libs.jsoup)
     debugImplementation(libs.compose.ui.tooling)
 }

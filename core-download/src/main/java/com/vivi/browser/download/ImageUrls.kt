@@ -26,6 +26,13 @@ object ImageUrls {
 
     fun suggestFileName(url: String, forceJpeg: Boolean): String {
         if (forceJpeg) return "vivi_${UUID.randomUUID().toString().take(8)}.jpg"
+        val trimmed = url.trim()
+        if (trimmed.length > 512 ||
+            trimmed.startsWith("data:", ignoreCase = true) ||
+            trimmed.startsWith("blob:", ignoreCase = true)
+        ) {
+            return "vivi_${UUID.randomUUID().toString().take(8)}.png"
+        }
         val decoded = runCatching {
             URLDecoder.decode(Uri.parse(url).lastPathSegment.orEmpty(), "UTF-8")
         }.getOrDefault("image")

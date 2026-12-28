@@ -48,6 +48,7 @@ import com.vivi.browser.feature.browser.ui.ReaderWebViewHolder
 import com.vivi.browser.feature.browser.ui.TabSnapshotCapture
 import com.vivi.browser.feature.browser.ui.TabSnapshotStore
 import com.vivi.browser.web.WebNavigationHolder
+import com.vivi.browser.web.WebPageImageResolver
 import com.vivi.browser.web.WebViewCookies
 import com.vivi.browser.web.ExternalUriBlockRules
 import com.vivi.browser.web.externalSchemeHint
@@ -1267,17 +1268,26 @@ class BrowserViewModel @Inject constructor(
 
     fun importLocalMediaFromDownloadFolder() {
         viewModelScope.launch {
-            val result = downloadHelper.importLocalMediaFromDownloadDir()
-            when {
-                result.imported == 0 && result.skippedDuplicate == 0 && result.skippedOther == 0 ->
-                    notifyBrief("Download/vivi 中未发现可导入的视频或图片")
-                else -> {
-                    val parts = buildList {
-                        if (result.imported > 0) add("新增 ${result.imported} 条")
-                        if (result.skippedDuplicate > 0) add("重复跳过 ${result.skippedDuplicate}")
-                    }
-                    notifyBrief(parts.joinToString("，").ifBlank { "没有新文件可导入" })
+            notifyLocalMediaImportResult(downloadHelper.importLocalMediaFromDownloadDir())
+        }
+    }
+
+    fun importLocalMediaFromFolderTree(treeUri: android.net.Uri) {
+        viewModelScope.launch {
+            notifyLocalMediaImportResult(downloadHelper.importLocalMediaFromFolderTree(treeUri))
+        }
+    }
+
+    private fun notifyLocalMediaImportResult(result: com.vivi.browser.download.LocalDownloadMediaImportResult) {
+        when {
+            result.imported == 0 && result.skippedDuplicate == 0 && result.skippedOther == 0 ->
+                notifyBrief("所选目录中未发现可导入的视频或图片")
+            else -> {
+                val parts = buildList {
+                    if (result.imported > 0) add("新增 ${result.imported} 条")
+                    if (result.skippedDuplicate > 0) add("重复跳过 ${result.skippedDuplicate}")
                 }
+                notifyBrief(parts.joinToString("，").ifBlank { "没有新文件可导入" })
             }
         }
     }
@@ -1324,6 +1334,11 @@ class BrowserViewModel @Inject constructor(
         reader.value = null
     }
 
+    fun resolveBlobImageForGallery(blobUrl: String, onResult: (String?) -> Unit) {
+        val tabId = activeId.value
+        ReaderWebViewHolder.resolveImageUrlForGallery(tabId, blobUrl.trim(), onResult)
+    }
+
     fun openWebImageFromPage(imageUrl: String) {
         val tabId = activeId.value
         val tab = tabsFlow.value.find { it.id == tabId } ?: return
@@ -1331,21 +1346,57 @@ class BrowserViewModel @Inject constructor(
         val rules = uiState.value.galleryImageBlockRules
         val sourceUrl = tab.url
         val target = imageUrl.trim()
-        ReaderWebViewHolder.extractGalleryImagesForSeed(tabId, target, rules) { merged ->
-            if (merged.isEmpty()) {
-                notifyBrief("无法打开此图片")
-                return@extractGalleryImagesForSeed
-            }
-            val index = GalleryImageExtractor.indexOfImageUrl(merged, target)
+        val needsLocalPrepare = WebPageImageResolver.needsGalleryLocalPrepare(target)
+        if (needsLocalPrepare) {
             openImageGallery(
                 ImageGalleryState(
-                    images = merged,
+                    images = listOf(GalleryImage(url = target)),
                     sourceUrl = sourceUrl,
-                    initialIndex = index,
-                    cookieHeader = galleryCookieHeader(sourceUrl, target),
+                    initialIndex = 0,
+                    cookieHeader = galleryCookieHeader(sourceUrl, sourceUrl),
                     userAgent = galleryUserAgent(),
                 ),
             )
+            return
+        }
+        ReaderWebViewHolder.resolveImageUrlForGallery(tabId, target) { resolved ->
+            val openUrl = resolved?.takeIf { it.isNotBlank() }
+            if (openUrl == null) {
+                notifyBrief("无法打开此图片")
+                return@resolveImageUrlForGallery
+            }
+            if (WebPageImageResolver.isGalleryLoadable(openUrl)) {
+                openImageGallery(
+                    ImageGalleryState(
+                        images = listOf(GalleryImage(url = openUrl)),
+                        sourceUrl = sourceUrl,
+                        initialIndex = 0,
+                        cookieHeader = galleryCookieHeader(sourceUrl, sourceUrl),
+                        userAgent = galleryUserAgent(),
+                    ),
+                )
+                return@resolveImageUrlForGallery
+            }
+            if (needsLocalPrepare) {
+                notifyBrief("无法打开此图片")
+                return@resolveImageUrlForGallery
+            }
+            ReaderWebViewHolder.extractGalleryImagesForSeed(tabId, openUrl, rules) { merged ->
+                if (merged.isEmpty()) {
+                    notifyBrief("无法打开此图片")
+                    return@extractGalleryImagesForSeed
+                }
+                val index = GalleryImageExtractor.indexOfImageUrl(merged, openUrl)
+                openImageGallery(
+                    ImageGalleryState(
+                        images = merged,
+                        sourceUrl = sourceUrl,
+                        initialIndex = index,
+                        cookieHeader = galleryCookieHeader(sourceUrl, openUrl),
+                        userAgent = galleryUserAgent(),
+                    ),
+                )
+            }
         }
     }
 
@@ -1763,7 +1814,18 @@ class BrowserViewModel @Inject constructor(
 
     fun requestImageDownload(url: String, referer: String?) {
         if (url.isBlank()) return
-        if (ImageUrls.needsJpegConversionPrompt(url)) {
+        if (WebPageImageResolver.needsInWebViewResolve(url)) {
+            resolveBlobImageForGallery(url) { resolved ->
+                if (resolved.isNullOrBlank()) {
+                    notifyBrief("无法保存此图片")
+                } else {
+                    requestImageDownload(resolved, referer)
+                }
+            }
+            return
+        }
+        val inline = com.vivi.browser.download.InlineImageSave.isInlineSource(url)
+        if (!inline && ImageUrls.needsJpegConversionPrompt(url)) {
             imageDownloadPrompt.value = ImageDownloadPrompt(url, referer)
         } else {
             openImageDownloadNamePrompt(url, referer, convertToJpeg = false)

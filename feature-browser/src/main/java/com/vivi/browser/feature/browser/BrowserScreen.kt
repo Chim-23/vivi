@@ -34,8 +34,6 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupProperties
 import androidx.compose.material3.Icon
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -53,7 +51,6 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarData
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
@@ -128,6 +125,7 @@ import com.vivi.browser.reader.ImageGalleryScreen
 import com.vivi.browser.reader.ImageGalleryState
 import com.vivi.browser.reader.ReaderScreen
 import dagger.hilt.android.EntryPointAccessors
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -407,6 +405,7 @@ fun BrowserScreen(
                     onOpenViviFolder = viewModel::openViviDownloadFolder,
                     onRenameItem = viewModel::renameDownload,
                     onImportLocalMedia = viewModel::importLocalMediaFromDownloadFolder,
+                    onImportLocalMediaFromFolder = viewModel::importLocalMediaFromFolderTree,
                     downloadListPasswordLockEnabled = state.downloadListPasswordLockEnabled,
                     downloadListPasswordTrust10Min = state.downloadListPasswordTrust10Min,
                     onDownloadListPasswordLockToggle = viewModel::onDownloadListPasswordLockToggle,
@@ -519,6 +518,13 @@ fun BrowserScreen(
                 onOpenDownloads = { url -> viewModel.showDownloads(url) },
                 downloadButtonUi = { url -> downloadItems.downloadButtonUiForUrl(url) },
                 onIgnoreImage = viewModel::ignoreGalleryImage,
+                resolveBlobToLocalFile = { url ->
+                    kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+                        viewModel.resolveBlobImageForGallery(url) { result ->
+                            if (cont.isActive) cont.resumeWith(Result.success(result))
+                        }
+                    }
+                },
             )
         }
 
@@ -553,37 +559,28 @@ fun BrowserScreen(
                     )
                 },
             )
-            BackHandler { viewModel.dismissVideo() }
         }
 
         if (state.showDownloads && state.downloadsAboveViewer) {
             downloadsLayer()
         }
 
-        if (snackbar.currentSnackbarData != null) {
-            val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-            // 弹出时才创建窗口，才能叠在已打开的 BottomSheet / Dialog 之上
-            Popup(
-                alignment = Alignment.BottomCenter,
-                properties = PopupProperties(focusable = false),
-            ) {
-                SnackbarHost(
-                    hostState = snackbar,
-                    modifier = Modifier
-                        .wrapContentSize()
-                        .padding(bottom = navBottom + 120.dp),
-                ) { data ->
-                    BriefToast(
-                        data = data,
-                        extras = briefToastExtras,
-                        onSuppressInterceptToast = {
-                            viewModel.suppressInterceptBlockToastsForSession()
-                            data.dismiss()
-                        },
-                    )
-                }
-            }
+        val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val toastBottomPadding = when {
+            state.videoUrl != null -> navBottom + 80.dp
+            state.showDownloads && state.downloadsAboveViewer -> navBottom + 16.dp
+            !fullscreenCover -> bottomChromeInset + chromeImeBottom + navBottom + 28.dp
+            else -> navBottom + 24.dp
         }
+        BriefToastHost(
+            snackbar = snackbar,
+            extras = briefToastExtras,
+            onSuppressInterceptToast = viewModel::suppressInterceptBlockToastsForSession,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = toastBottomPadding)
+                .wrapContentSize(),
+        )
     }
 
     if (state.showBrowserMenu) {
@@ -1052,17 +1049,51 @@ private fun SettingRow(
     }
 }
 
+/** 在主窗口内绘制，仅占 Toast 本体大小，不遮挡其它区域的触控。 */
+@Composable
+private fun BriefToastHost(
+    snackbar: SnackbarHostState,
+    extras: BrowserViewModel.BriefMessage?,
+    onSuppressInterceptToast: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val data = snackbar.currentSnackbarData ?: return
+    LaunchedEffect(data) {
+        val millis = snackbarDurationMillis(data.visuals.duration)
+        if (millis < Long.MAX_VALUE) {
+            delay(millis)
+            data.dismiss()
+        }
+    }
+    BriefToast(
+        data = data,
+        extras = extras,
+        onSuppressInterceptToast = {
+            onSuppressInterceptToast()
+            data.dismiss()
+        },
+        modifier = modifier,
+    )
+}
+
+private fun snackbarDurationMillis(duration: SnackbarDuration): Long = when (duration) {
+    SnackbarDuration.Short -> 4_000L
+    SnackbarDuration.Long -> 10_000L
+    SnackbarDuration.Indefinite -> Long.MAX_VALUE
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BriefToast(
     data: SnackbarData,
     extras: BrowserViewModel.BriefMessage?,
     onSuppressInterceptToast: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val textStyle = MaterialTheme.typography.bodyMedium.copy(color = Color.White)
     val actionStyle = textStyle.copy(color = MaterialTheme.colorScheme.inversePrimary)
     FlowRow(
-        modifier = Modifier
+        modifier = modifier
             .padding(horizontal = 32.dp)
             .widthIn(max = 320.dp)
             .background(Color.Black.copy(alpha = 0.35f), RoundedCornerShape(50))
