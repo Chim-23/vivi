@@ -84,6 +84,11 @@ import com.vivi.browser.design.ViviSpacing
 import com.vivi.browser.feature.browser.ui.BrowserChrome
 import com.vivi.browser.feature.browser.ui.ReaderWebViewHolder
 import com.vivi.browser.feature.browser.ui.DownloadFileNameDialog
+import com.vivi.browser.feature.browser.ui.DownloadListDisableLockDialog
+import com.vivi.browser.feature.browser.ui.DownloadListLockDialog
+import com.vivi.browser.feature.browser.ui.DownloadListLockResetDialog
+import com.vivi.browser.feature.browser.ui.DownloadListLockSetupDialog
+import com.vivi.browser.feature.browser.ui.DownloadListUnlockDialog
 import com.vivi.browser.feature.browser.ui.DownloadsScreen
 import com.vivi.browser.feature.browser.BookmarkSubpage
 import com.vivi.browser.feature.browser.ui.BookmarkFolderFilesScreen
@@ -402,6 +407,10 @@ fun BrowserScreen(
                     onOpenViviFolder = viewModel::openViviDownloadFolder,
                     onRenameItem = viewModel::renameDownload,
                     onImportLocalMedia = viewModel::importLocalMediaFromDownloadFolder,
+                    downloadListPasswordLockEnabled = state.downloadListPasswordLockEnabled,
+                    downloadListPasswordTrust10Min = state.downloadListPasswordTrust10Min,
+                    onDownloadListPasswordLockToggle = viewModel::onDownloadListPasswordLockToggle,
+                    onDownloadListPasswordTrust10MinChange = viewModel::setDownloadListPasswordTrust10Min,
                 )
             }
         }
@@ -709,6 +718,36 @@ fun BrowserScreen(
                 )
             }
         }
+    }
+
+    when (state.downloadListLockDialog) {
+        DownloadListLockDialog.Unlock -> {
+            DownloadListUnlockDialog(
+                onDismiss = viewModel::dismissDownloadListLockDialog,
+                onConfirm = viewModel::submitDownloadListUnlock,
+                onForgotPassword = viewModel::openDownloadListLockReset,
+            )
+        }
+        DownloadListLockDialog.Setup -> {
+            DownloadListLockSetupDialog(
+                onDismiss = viewModel::dismissDownloadListLockDialog,
+                onConfirm = viewModel::submitDownloadListLockSetup,
+            )
+        }
+        DownloadListLockDialog.Reset -> {
+            DownloadListLockResetDialog(
+                questionLabel = state.downloadListSecurityQuestionLabel,
+                onDismiss = viewModel::dismissDownloadListLockDialog,
+                onConfirm = viewModel::submitDownloadListLockReset,
+            )
+        }
+        DownloadListLockDialog.Disable -> {
+            DownloadListDisableLockDialog(
+                onDismiss = viewModel::dismissDownloadListLockDialog,
+                onConfirm = viewModel::submitDisableDownloadListLock,
+            )
+        }
+        DownloadListLockDialog.None -> Unit
     }
 
     state.videoDownloadNamePrompt?.let { namePrompt ->

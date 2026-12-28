@@ -97,9 +97,13 @@ fun DownloadsScreen(
     showThumbnails: Boolean = true,
     tapToOpen: Boolean = true,
     thumbnailBlurMode: DownloadListThumbnailBlurMode = DownloadListThumbnailBlurMode.All,
+    downloadListPasswordLockEnabled: Boolean = false,
+    downloadListPasswordTrust10Min: Boolean = false,
     onShowThumbnailsChange: (Boolean) -> Unit = {},
     onTapToOpenChange: (Boolean) -> Unit = {},
     onThumbnailBlurModeChange: (DownloadListThumbnailBlurMode) -> Unit = {},
+    onDownloadListPasswordLockToggle: (Boolean) -> Unit = {},
+    onDownloadListPasswordTrust10MinChange: (Boolean) -> Unit = {},
     onBack: () -> Unit,
     onOpenFile: (DownloadListItem) -> Unit,
     onOpenFolder: (DownloadListItem) -> Unit,
@@ -314,6 +318,20 @@ fun DownloadsScreen(
                         mode = thumbnailBlurMode,
                         onModeChange = onThumbnailBlurModeChange,
                     )
+                    DownloadListSettingRow(
+                        label = "访问需要密码",
+                        subtitle = "打开下载列表前验证密码；忘记密码可通过密保重置",
+                        checked = downloadListPasswordLockEnabled,
+                        onChecked = onDownloadListPasswordLockToggle,
+                    )
+                    if (downloadListPasswordLockEnabled) {
+                        DownloadListSettingRow(
+                            label = "解锁后 10 分钟内免密",
+                            subtitle = "输入正确密码后的 10 分钟内再次打开下载列表无需密码",
+                            checked = downloadListPasswordTrust10Min,
+                            onChecked = onDownloadListPasswordTrust10MinChange,
+                        )
+                    }
                     TextButton(
                         onClick = {
                             showDownloadSettings = false

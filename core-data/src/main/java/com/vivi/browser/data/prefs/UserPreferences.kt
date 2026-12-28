@@ -47,6 +47,13 @@ class UserPreferences(private val context: Context) {
         val bookmarkAutoSyncToDownload = booleanPreferencesKey("bookmark_auto_sync_to_download")
         val bookmarkSyncHistoryJson = stringPreferencesKey("bookmark_sync_history_json")
         val legacyBlankHomeMigrated = booleanPreferencesKey("legacy_blank_home_migrated_v1")
+        val downloadListPasswordLockEnabled = booleanPreferencesKey("download_list_password_lock_enabled")
+        val downloadListPasswordTrust10Min = booleanPreferencesKey("download_list_password_trust_10min")
+        val downloadListPasswordSalt = stringPreferencesKey("download_list_password_salt")
+        val downloadListPasswordHash = stringPreferencesKey("download_list_password_hash")
+        val downloadListSecurityQuestionId = stringPreferencesKey("download_list_security_question_id")
+        val downloadListSecurityAnswerSalt = stringPreferencesKey("download_list_security_answer_salt")
+        val downloadListSecurityAnswerHash = stringPreferencesKey("download_list_security_answer_hash")
     }
 
     val adblockEnabled: Flow<Boolean> = context.dataStore.data.map { it[Keys.adblockEnabled] ?: true }
@@ -123,6 +130,12 @@ class UserPreferences(private val context: Context) {
             prefs[Keys.downloadListBlurThumbnails] == false -> "none"
             else -> "all"
         }
+    }
+    val downloadListPasswordLockEnabled: Flow<Boolean> = context.dataStore.data.map {
+        it[Keys.downloadListPasswordLockEnabled] ?: false
+    }
+    val downloadListPasswordTrust10Min: Flow<Boolean> = context.dataStore.data.map {
+        it[Keys.downloadListPasswordTrust10Min] ?: false
     }
 
     suspend fun setAdblockEnabled(value: Boolean) {
@@ -281,6 +294,75 @@ class UserPreferences(private val context: Context) {
     suspend fun setDownloadListThumbnailBlurMode(mode: String) {
         context.dataStore.edit { it[Keys.downloadListThumbnailBlurMode] = mode }
     }
+
+    suspend fun setDownloadListPasswordTrust10Min(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.downloadListPasswordTrust10Min] = enabled }
+    }
+
+    suspend fun verifyDownloadListPassword(password: String): Boolean {
+        val snapshot = context.dataStore.data.first()
+        return DownloadListPasswordLock.verify(
+            password,
+            snapshot[Keys.downloadListPasswordSalt],
+            snapshot[Keys.downloadListPasswordHash],
+        )
+    }
+
+    suspend fun setDownloadListPasswordLock(
+        password: String,
+        questionId: String,
+        securityAnswer: String,
+    ) {
+        val passwordSalt = DownloadListPasswordLock.newSalt()
+        val answerSalt = DownloadListPasswordLock.newSalt()
+        val normalizedAnswer = DownloadListPasswordLock.normalizeAnswer(securityAnswer)
+        context.dataStore.edit { prefs ->
+            prefs[Keys.downloadListPasswordLockEnabled] = true
+            prefs[Keys.downloadListPasswordSalt] = passwordSalt
+            prefs[Keys.downloadListPasswordHash] = DownloadListPasswordLock.hash(password, passwordSalt)
+            prefs[Keys.downloadListSecurityQuestionId] = questionId
+            prefs[Keys.downloadListSecurityAnswerSalt] = answerSalt
+            prefs[Keys.downloadListSecurityAnswerHash] =
+                DownloadListPasswordLock.hash(normalizedAnswer, answerSalt)
+        }
+    }
+
+    suspend fun disableDownloadListPasswordLock(password: String): Boolean {
+        if (!verifyDownloadListPassword(password)) return false
+        context.dataStore.edit { prefs ->
+            prefs[Keys.downloadListPasswordLockEnabled] = false
+            prefs.remove(Keys.downloadListPasswordSalt)
+            prefs.remove(Keys.downloadListPasswordHash)
+            prefs.remove(Keys.downloadListSecurityQuestionId)
+            prefs.remove(Keys.downloadListSecurityAnswerSalt)
+            prefs.remove(Keys.downloadListSecurityAnswerHash)
+        }
+        return true
+    }
+
+    suspend fun resetDownloadListPasswordViaSecurityAnswer(
+        answer: String,
+        newPassword: String,
+    ): Boolean {
+        val snapshot = context.dataStore.data.first()
+        val answerSalt = snapshot[Keys.downloadListSecurityAnswerSalt]
+        val answerHash = snapshot[Keys.downloadListSecurityAnswerHash]
+        val normalized = DownloadListPasswordLock.normalizeAnswer(answer)
+        if (!DownloadListPasswordLock.verify(normalized, answerSalt, answerHash)) {
+            return false
+        }
+        val passwordSalt = DownloadListPasswordLock.newSalt()
+        context.dataStore.edit { prefs ->
+            prefs[Keys.downloadListPasswordSalt] = passwordSalt
+            prefs[Keys.downloadListPasswordHash] =
+                DownloadListPasswordLock.hash(newPassword, passwordSalt)
+            prefs[Keys.downloadListPasswordLockEnabled] = true
+        }
+        return true
+    }
+
+    suspend fun downloadListSecurityQuestionId(): String =
+        context.dataStore.data.first()[Keys.downloadListSecurityQuestionId].orEmpty()
 
     suspend fun setBookmarkAutoSyncToDownload(enabled: Boolean) {
         context.dataStore.edit { it[Keys.bookmarkAutoSyncToDownload] = enabled }

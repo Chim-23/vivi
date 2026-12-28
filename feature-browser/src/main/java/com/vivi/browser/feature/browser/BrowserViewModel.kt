@@ -14,7 +14,9 @@ import com.vivi.browser.data.dao.TabDao
 import com.vivi.browser.data.entity.BookmarkEntity
 import com.vivi.browser.data.entity.HistoryEntity
 import com.vivi.browser.data.entity.TabEntity
+import com.vivi.browser.data.prefs.DownloadListPasswordLock
 import com.vivi.browser.data.prefs.UserPreferences
+import com.vivi.browser.feature.browser.ui.DownloadListLockDialog
 import com.vivi.browser.download.DownloadFileActions
 import com.vivi.browser.download.DownloadHelper
 import com.vivi.browser.download.DownloadListItem
@@ -132,6 +134,10 @@ data class BrowserUiState(
     val downloadListThumbnailBlurMode: DownloadListThumbnailBlurMode = DownloadListThumbnailBlurMode.All,
     val bookmarkAutoSyncToDownload: Boolean = false,
     val bookmarkSubpage: BookmarkSubpage = BookmarkSubpage.None,
+    val downloadListPasswordLockEnabled: Boolean = false,
+    val downloadListPasswordTrust10Min: Boolean = false,
+    val downloadListLockDialog: DownloadListLockDialog = DownloadListLockDialog.None,
+    val downloadListSecurityQuestionLabel: String = "",
 ) {
     val activeTab: BrowserTab?
         get() = tabs.find { it.id == activeTabId } ?: tabs.firstOrNull()
@@ -462,24 +468,33 @@ class BrowserViewModel @Inject constructor(
                 PrefsChromeSnapshot(hideVideoBar, uriRules, galleryRules, fabEnd, fabBottom)
             },
             combine(
-                userPreferences.downloadListShowThumbnails,
-                userPreferences.downloadListTapToOpen,
-                userPreferences.downloadListThumbnailBlurMode,
-                userPreferences.bookmarkAutoSyncToDownload,
-            ) { showThumbs, tapOpen, blurMode, bookmarkAutoSync ->
-                listOf(showThumbs, tapOpen, blurMode, bookmarkAutoSync)
+                combine(
+                    userPreferences.downloadListShowThumbnails,
+                    userPreferences.downloadListTapToOpen,
+                    userPreferences.downloadListThumbnailBlurMode,
+                    userPreferences.bookmarkAutoSyncToDownload,
+                    userPreferences.downloadListPasswordLockEnabled,
+                ) { showThumbs, tapOpen, blurMode, bookmarkAutoSync, downloadLock ->
+                    PrefsDownloadListSnapshot(
+                        showThumbnails = showThumbs,
+                        tapToOpen = tapOpen,
+                        thumbnailBlurMode = DownloadListThumbnailBlurMode.fromStorage(blurMode),
+                        bookmarkAutoSyncToDownload = bookmarkAutoSync,
+                        passwordLockEnabled = downloadLock,
+                    )
+                },
+                userPreferences.downloadListPasswordTrust10Min,
+            ) { downloadPrefs, trust10Min ->
+                downloadPrefs.copy(passwordTrust10Min = trust10Min)
             },
         ) { chrome, downloadPrefs ->
-            @Suppress("UNCHECKED_CAST")
-            val thumbs = downloadPrefs[0] as Boolean
-            val tapOpen = downloadPrefs[1] as Boolean
-            val blurMode = downloadPrefs[2] as String
-            val bookmarkAuto = downloadPrefs[3] as Boolean
             chrome.copy(
-                downloadListShowThumbnails = thumbs,
-                downloadListTapToOpen = tapOpen,
-                downloadListThumbnailBlurMode = DownloadListThumbnailBlurMode.fromStorage(blurMode),
-                bookmarkAutoSyncToDownload = bookmarkAuto,
+                downloadListShowThumbnails = downloadPrefs.showThumbnails,
+                downloadListTapToOpen = downloadPrefs.tapToOpen,
+                downloadListThumbnailBlurMode = downloadPrefs.thumbnailBlurMode,
+                bookmarkAutoSyncToDownload = downloadPrefs.bookmarkAutoSyncToDownload,
+                downloadListPasswordLockEnabled = downloadPrefs.passwordLockEnabled,
+                downloadListPasswordTrust10Min = downloadPrefs.passwordTrust10Min,
             )
         },
     ) { (adblock, readerSp, dark), searchPrefs, (homeMode, homeUrl, hideWelcomeTiles), chrome ->
@@ -506,6 +521,8 @@ class BrowserViewModel @Inject constructor(
             downloadListTapToOpen = chrome.downloadListTapToOpen,
             downloadListThumbnailBlurMode = chrome.downloadListThumbnailBlurMode,
             bookmarkAutoSyncToDownload = chrome.bookmarkAutoSyncToDownload,
+            downloadListPasswordLockEnabled = chrome.downloadListPasswordLockEnabled,
+            downloadListPasswordTrust10Min = chrome.downloadListPasswordTrust10Min,
         )
     }
 
@@ -519,9 +536,25 @@ class BrowserViewModel @Inject constructor(
         val downloadListTapToOpen: Boolean = true,
         val downloadListThumbnailBlurMode: DownloadListThumbnailBlurMode = DownloadListThumbnailBlurMode.All,
         val bookmarkAutoSyncToDownload: Boolean = false,
+        val downloadListPasswordLockEnabled: Boolean = false,
+        val downloadListPasswordTrust10Min: Boolean = false,
+    )
+
+    private data class PrefsDownloadListSnapshot(
+        val showThumbnails: Boolean,
+        val tapToOpen: Boolean,
+        val thumbnailBlurMode: DownloadListThumbnailBlurMode,
+        val bookmarkAutoSyncToDownload: Boolean,
+        val passwordLockEnabled: Boolean,
+        val passwordTrust10Min: Boolean = false,
     )
 
     private val downloadsHighlightVideoUrl = MutableStateFlow<String?>(null)
+    /** 0 = 未解锁；[Long.MAX_VALUE] = 已解锁至关闭下载页；否则为 10 分钟免密截止时间戳 */
+    private var downloadListUnlockExpiresAt: Long = 0L
+    private val downloadListLockDialog = MutableStateFlow(DownloadListLockDialog.None)
+    private val downloadListSecurityQuestionLabel = MutableStateFlow("")
+    private var pendingDownloadsHighlightUrl: String? = null
     private var downloadsHighlightClearJob: Job? = null
 
     private val overlayUiFlow = combine(
@@ -563,12 +596,21 @@ class BrowserViewModel @Inject constructor(
 
     val bookmarkFolderFilesState = bookmarkFolderFiles.asStateFlow()
 
+    private val downloadListLockUiFlow = combine(
+        downloadListLockDialog,
+        downloadListSecurityQuestionLabel,
+    ) { dialog, questionLabel ->
+        dialog to questionLabel
+    }
+
     val uiState: StateFlow<BrowserUiState> = combine(
         coreState,
         prefsFlow,
         overlayUiFlow,
         bookmarkSubpage,
-    ) { core, prefs, overlayUi, bookmarkPage ->
+        downloadListLockUiFlow,
+    ) { core, prefs, overlayUi, bookmarkPage, lockUi ->
+        val (lockDialog, lockQuestionLabel) = lockUi
         BrowserUiState(
             tabs = core.tabs,
             activeTabId = core.activeId.ifBlank { core.tabs.firstOrNull()?.id.orEmpty() },
@@ -620,6 +662,10 @@ class BrowserViewModel @Inject constructor(
             downloadsAboveViewer = core.downloadsAboveViewer,
             bookmarkAutoSyncToDownload = prefs.bookmarkAutoSyncToDownload,
             bookmarkSubpage = bookmarkPage,
+            downloadListPasswordLockEnabled = prefs.downloadListPasswordLockEnabled,
+            downloadListPasswordTrust10Min = prefs.downloadListPasswordTrust10Min,
+            downloadListLockDialog = lockDialog,
+            downloadListSecurityQuestionLabel = lockQuestionLabel,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), BrowserUiState())
 
@@ -675,6 +721,8 @@ class BrowserViewModel @Inject constructor(
         val downloadListTapToOpen: Boolean,
         val downloadListThumbnailBlurMode: DownloadListThumbnailBlurMode,
         val bookmarkAutoSyncToDownload: Boolean,
+        val downloadListPasswordLockEnabled: Boolean,
+        val downloadListPasswordTrust10Min: Boolean,
     )
 
     private data class Quad<A, B, C, D>(
@@ -922,7 +970,41 @@ class BrowserViewModel @Inject constructor(
         requestOmniboxDismissFocus()
         overlay.value = Overlay.Settings
     }
+    private fun downloadListAccessGranted(): Boolean {
+        if (!uiState.value.downloadListPasswordLockEnabled) return true
+        val expiresAt = downloadListUnlockExpiresAt
+        if (expiresAt == 0L) return false
+        if (!uiState.value.downloadListPasswordTrust10Min) {
+            return expiresAt == Long.MAX_VALUE
+        }
+        return System.currentTimeMillis() < expiresAt
+    }
+
+    private fun markDownloadListUnlocked() {
+        downloadListUnlockExpiresAt = if (uiState.value.downloadListPasswordTrust10Min) {
+            System.currentTimeMillis() + DownloadListPasswordLock.TRUST_WINDOW_MS
+        } else {
+            Long.MAX_VALUE
+        }
+    }
+
     fun showDownloads(highlightVideoUrl: String? = null) {
+        val url = highlightVideoUrl?.takeIf { it.isNotBlank() }
+        if (uiState.value.downloadListPasswordLockEnabled && !downloadListAccessGranted()) {
+            pendingDownloadsHighlightUrl = url
+            downloadListLockDialog.value = DownloadListLockDialog.Unlock
+            requestOmniboxDismissFocus()
+            viewModelScope.launch {
+                val qid = userPreferences.downloadListSecurityQuestionId()
+                downloadListSecurityQuestionLabel.value =
+                    DownloadListPasswordLock.questionLabel(qid)
+            }
+            return
+        }
+        openDownloadsOverlay(url)
+    }
+
+    private fun openDownloadsOverlay(highlightVideoUrl: String?) {
         downloadsHighlightClearJob?.cancel()
         val url = highlightVideoUrl?.takeIf { it.isNotBlank() }
         if (url == null) {
@@ -936,11 +1018,112 @@ class BrowserViewModel @Inject constructor(
                 }
             }
         }
-        // 直接从视频列表等浮层切到下载页，避免 BottomSheet 与全屏页叠层导致异常
         downloadsAboveViewer.value =
             imageGallery.value != null || video.value != null || reader.value != null
         overlay.value = Overlay.Downloads
         requestOmniboxDismissFocus()
+    }
+
+    fun dismissDownloadListLockDialog() {
+        downloadListLockDialog.value = DownloadListLockDialog.None
+        pendingDownloadsHighlightUrl = null
+    }
+
+    fun submitDownloadListUnlock(password: String) {
+        viewModelScope.launch {
+            if (!userPreferences.verifyDownloadListPassword(password)) {
+                notifyBrief("密码错误")
+                return@launch
+            }
+            markDownloadListUnlocked()
+            downloadListLockDialog.value = DownloadListLockDialog.None
+            val pending = pendingDownloadsHighlightUrl
+            pendingDownloadsHighlightUrl = null
+            openDownloadsOverlay(pending)
+        }
+    }
+
+    fun openDownloadListLockReset() {
+        viewModelScope.launch {
+            val qid = userPreferences.downloadListSecurityQuestionId()
+            downloadListSecurityQuestionLabel.value = DownloadListPasswordLock.questionLabel(qid)
+            downloadListLockDialog.value = DownloadListLockDialog.Reset
+        }
+    }
+
+    fun submitDownloadListLockReset(answer: String, newPassword: String, confirmPassword: String) {
+        viewModelScope.launch {
+            when {
+                newPassword != confirmPassword -> notifyBrief("两次密码不一致")
+                newPassword.length < DownloadListPasswordLock.MIN_PASSWORD_LENGTH ->
+                    notifyBrief("密码至少 ${DownloadListPasswordLock.MIN_PASSWORD_LENGTH} 位")
+                answer.isBlank() -> notifyBrief("请填写密保答案")
+                else -> {
+                    if (!userPreferences.resetDownloadListPasswordViaSecurityAnswer(answer, newPassword)) {
+                        notifyBrief("密保答案错误")
+                        return@launch
+                    }
+                    markDownloadListUnlocked()
+                    downloadListLockDialog.value = DownloadListLockDialog.None
+                    notifyBrief("密码已重置")
+                    val pending = pendingDownloadsHighlightUrl
+                    pendingDownloadsHighlightUrl = null
+                    openDownloadsOverlay(pending)
+                }
+            }
+        }
+    }
+
+    fun onDownloadListPasswordLockToggle(requestEnabled: Boolean) {
+        if (requestEnabled) {
+            downloadListLockDialog.value = DownloadListLockDialog.Setup
+        } else if (uiState.value.downloadListPasswordLockEnabled) {
+            downloadListLockDialog.value = DownloadListLockDialog.Disable
+        }
+    }
+
+    fun submitDownloadListLockSetup(
+        password: String,
+        confirmPassword: String,
+        questionId: String,
+        securityAnswer: String,
+    ) {
+        viewModelScope.launch {
+            when {
+                password != confirmPassword -> notifyBrief("两次密码不一致")
+                password.length < DownloadListPasswordLock.MIN_PASSWORD_LENGTH ->
+                    notifyBrief("密码至少 ${DownloadListPasswordLock.MIN_PASSWORD_LENGTH} 位")
+                securityAnswer.isBlank() -> notifyBrief("请填写密保答案")
+                DownloadListPasswordLock.securityQuestions.none { it.first == questionId } ->
+                    notifyBrief("请选择密保问题")
+                else -> {
+                    userPreferences.setDownloadListPasswordLock(password, questionId, securityAnswer)
+                    downloadListLockDialog.value = DownloadListLockDialog.None
+                    notifyBrief("已开启下载列表密码")
+                }
+            }
+        }
+    }
+
+    fun submitDisableDownloadListLock(password: String) {
+        viewModelScope.launch {
+            if (!userPreferences.disableDownloadListPasswordLock(password)) {
+                notifyBrief("密码错误")
+                return@launch
+            }
+            downloadListUnlockExpiresAt = 0L
+            downloadListLockDialog.value = DownloadListLockDialog.None
+            notifyBrief("已关闭下载列表密码")
+        }
+    }
+
+    fun setDownloadListPasswordTrust10Min(enabled: Boolean) {
+        viewModelScope.launch {
+            userPreferences.setDownloadListPasswordTrust10Min(enabled)
+            if (!enabled) {
+                downloadListUnlockExpiresAt = 0L
+            }
+        }
     }
 
     fun showVideoPicker() { overlay.value = Overlay.Videos }
@@ -979,6 +1162,9 @@ class BrowserViewModel @Inject constructor(
         overlay.value = Overlay.None
         downloadsAboveViewer.value = false
         returnToDownloadsAfterViewer.value = false
+        if (!uiState.value.downloadListPasswordTrust10Min) {
+            downloadListUnlockExpiresAt = 0L
+        }
         if (clearDownloadHighlight) {
             downloadsHighlightClearJob?.cancel()
             downloadsHighlightVideoUrl.value = null
