@@ -7,6 +7,13 @@ import org.json.JSONObject
  */
 object WebPageImageResolver {
 
+    /** 看图模式列表与长按入口仅接受远程图片地址。 */
+    fun isHttpOrHttpsUrl(url: String): Boolean {
+        val t = url.trim()
+        return t.startsWith("http://", ignoreCase = true) ||
+            t.startsWith("https://", ignoreCase = true)
+    }
+
     fun isInlineDisplayable(url: String): Boolean =
         url.startsWith("data:image/", ignoreCase = true)
 

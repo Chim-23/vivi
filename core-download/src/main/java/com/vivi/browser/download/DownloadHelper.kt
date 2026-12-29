@@ -99,7 +99,7 @@ class DownloadHelper @Inject constructor(
         LocalDownloadMediaImport.importFromDocumentTree(context, treeUri, downloadDao)
 
     fun enqueue(url: String, userAgent: String?, fileName: String?, referer: String? = null) {
-        val name = fileName ?: Uri.parse(url).lastPathSegment ?: "download"
+        val name = fileName ?: MediaDownloadNames.randomViviName("bin")
         val dir = File(
             Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
             "vivi",

@@ -1,8 +1,5 @@
 package com.vivi.browser.download
 
-import android.net.Uri
-import java.net.URLDecoder
-import java.util.UUID
 
 object ImageUrls {
     fun isCommonRaster(url: String, fileName: String = ""): Boolean {
@@ -24,25 +21,21 @@ object ImageUrls {
         return cleaned.ifBlank { fallback }
     }
 
-    fun suggestFileName(url: String, forceJpeg: Boolean): String {
-        if (forceJpeg) return "vivi_${UUID.randomUUID().toString().take(8)}.jpg"
-        val trimmed = url.trim()
-        if (trimmed.length > 512 ||
-            trimmed.startsWith("data:", ignoreCase = true) ||
-            trimmed.startsWith("blob:", ignoreCase = true)
-        ) {
-            return "vivi_${UUID.randomUUID().toString().take(8)}.png"
+    fun suggestFileName(url: String, forceJpeg: Boolean): String =
+        MediaDownloadNames.randomViviName(inferImageExt(url, forceJpeg))
+
+    internal fun inferImageExt(url: String, forceJpeg: Boolean): String {
+        if (forceJpeg) return "jpg"
+        val path = url.substringBefore('#').substringBefore('?').lowercase()
+        return when {
+            path.endsWith(".png") -> "png"
+            path.endsWith(".webp") -> "webp"
+            path.endsWith(".gif") -> "gif"
+            path.endsWith(".avif") -> "avif"
+            path.endsWith(".bmp") -> "bmp"
+            path.endsWith(".jpeg") || path.endsWith(".jpg") -> "jpg"
+            else -> "jpg"
         }
-        val decoded = runCatching {
-            URLDecoder.decode(Uri.parse(url).lastPathSegment.orEmpty(), "UTF-8")
-        }.getOrDefault("image")
-        val base = decoded.ifBlank { "image" }
-            .substringBefore('#')
-            .substringBefore('?')
-            .replace(Regex("""[^\w.\-]"""), "_")
-            .take(80)
-        if (base.contains('.')) return base
-        return "$base.jpg"
     }
 
     fun isImageFileName(fileName: String): Boolean {

@@ -1346,57 +1346,32 @@ class BrowserViewModel @Inject constructor(
         val rules = uiState.value.galleryImageBlockRules
         val sourceUrl = tab.url
         val target = imageUrl.trim()
-        val needsLocalPrepare = WebPageImageResolver.needsGalleryLocalPrepare(target)
-        if (needsLocalPrepare) {
+        if (!WebPageImageResolver.isHttpOrHttpsUrl(target)) {
+            notifyBrief("当前图片不支持看图模式")
+            return
+        }
+        ReaderWebViewHolder.extractGalleryImages(tabId, rules) { images ->
+            val scanIndex = GalleryImageExtractor.indexOfImageUrl(images, target)
+            val list = when {
+                images.isEmpty() -> GalleryImageExtractor.mergeGalleryImages(target, images)
+                scanIndex >= 0 -> images
+                else -> GalleryImageExtractor.mergeGalleryImages(target, images)
+            }
+            if (list.isEmpty()) {
+                notifyBrief("未找到正文图片")
+                return@extractGalleryImages
+            }
+            val index = scanIndex.takeIf { it >= 0 }
+                ?: GalleryImageExtractor.indexOfImageUrl(list, target).coerceAtLeast(0)
             openImageGallery(
                 ImageGalleryState(
-                    images = listOf(GalleryImage(url = target)),
+                    images = list,
                     sourceUrl = sourceUrl,
-                    initialIndex = 0,
-                    cookieHeader = galleryCookieHeader(sourceUrl, sourceUrl),
+                    initialIndex = index,
+                    cookieHeader = galleryCookieHeader(sourceUrl, target),
                     userAgent = galleryUserAgent(),
                 ),
             )
-            return
-        }
-        ReaderWebViewHolder.resolveImageUrlForGallery(tabId, target) { resolved ->
-            val openUrl = resolved?.takeIf { it.isNotBlank() }
-            if (openUrl == null) {
-                notifyBrief("无法打开此图片")
-                return@resolveImageUrlForGallery
-            }
-            if (WebPageImageResolver.isGalleryLoadable(openUrl)) {
-                openImageGallery(
-                    ImageGalleryState(
-                        images = listOf(GalleryImage(url = openUrl)),
-                        sourceUrl = sourceUrl,
-                        initialIndex = 0,
-                        cookieHeader = galleryCookieHeader(sourceUrl, sourceUrl),
-                        userAgent = galleryUserAgent(),
-                    ),
-                )
-                return@resolveImageUrlForGallery
-            }
-            if (needsLocalPrepare) {
-                notifyBrief("无法打开此图片")
-                return@resolveImageUrlForGallery
-            }
-            ReaderWebViewHolder.extractGalleryImagesForSeed(tabId, openUrl, rules) { merged ->
-                if (merged.isEmpty()) {
-                    notifyBrief("无法打开此图片")
-                    return@extractGalleryImagesForSeed
-                }
-                val index = GalleryImageExtractor.indexOfImageUrl(merged, openUrl)
-                openImageGallery(
-                    ImageGalleryState(
-                        images = merged,
-                        sourceUrl = sourceUrl,
-                        initialIndex = index,
-                        cookieHeader = galleryCookieHeader(sourceUrl, openUrl),
-                        userAgent = galleryUserAgent(),
-                    ),
-                )
-            }
         }
     }
 
@@ -1419,7 +1394,7 @@ class BrowserViewModel @Inject constructor(
             ?.url
             .orEmpty()
         val initialIndex = if (focusUrl.isNotEmpty()) {
-            GalleryImageExtractor.indexOfImageUrl(images, focusUrl)
+            GalleryImageExtractor.indexOfImageUrl(images, focusUrl).takeIf { it >= 0 } ?: 0
         } else {
             0
         }

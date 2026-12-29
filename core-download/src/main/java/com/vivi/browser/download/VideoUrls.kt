@@ -1,9 +1,5 @@
 package com.vivi.browser.download
 
-import android.net.Uri
-import java.net.URLDecoder
-import java.util.UUID
-
 object VideoUrls {
     fun isLikelyDirectMp4(url: String): Boolean {
         val path = url.substringBefore('#').substringBefore('?').lowercase()
@@ -41,21 +37,24 @@ object VideoUrls {
         return cleaned.ifBlank { fallback }
     }
 
-    fun suggestFileName(url: String, forceMp4: Boolean): String {
-        if (forceMp4) return "vivi_${UUID.randomUUID().toString().take(8)}.mp4"
-        val decoded = runCatching {
-            URLDecoder.decode(Uri.parse(url).lastPathSegment.orEmpty(), "UTF-8")
-        }.getOrDefault("video")
-        val base = decoded.ifBlank { "video" }
-            .substringBefore('#')
-            .substringBefore('?')
-            .replace(Regex("""[^\w.\-]"""), "_")
-            .take(80)
-        if (base.contains('.')) return base
+    fun suggestFileName(url: String, forceMp4: Boolean): String =
+        MediaDownloadNames.randomViviName(inferVideoExt(url, forceMp4))
+
+    private fun inferVideoExt(url: String, forceMp4: Boolean): String {
+        if (forceMp4) return "mp4"
+        val path = url.substringBefore('#').substringBefore('?').lowercase()
         return when {
-            url.contains(".m3u8", true) -> "$base.m3u8"
-            url.contains(".webm", true) -> "$base.webm"
-            else -> "$base.bin"
+            path.endsWith(".mp4") -> "mp4"
+            path.endsWith(".mkv") -> "mkv"
+            path.endsWith(".webm") -> "webm"
+            path.endsWith(".mov") -> "mov"
+            path.endsWith(".m4v") -> "m4v"
+            path.endsWith(".avi") -> "avi"
+            path.endsWith(".3gp") -> "3gp"
+            path.endsWith(".ts") -> "ts"
+            url.contains(".m3u8", true) -> "m3u8"
+            url.contains(".mpd", true) -> "mpd"
+            else -> "mp4"
         }
     }
 }

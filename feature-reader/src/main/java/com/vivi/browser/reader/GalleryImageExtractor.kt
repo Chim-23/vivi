@@ -89,19 +89,6 @@ object GalleryImageExtractor {
     fun buildExtractScript(userBlockRules: Set<String>): String =
         injectUserBlockRules(EXTRACT_JS, userBlockRules)
 
-    /** 点击/长按看图：扫全页 `body`，避免 `pickRoot` 只落到含少量图的容器。 */
-    fun buildFullPageExtractScript(userBlockRules: Set<String>): String {
-        val tweaked = EXTRACT_JS
-            .replace("var minSide = 80;", "var minSide = 48;")
-            .replace("var root = pickRoot();", "var root = document.body;")
-        return injectUserBlockRules(tweaked, userBlockRules)
-    }
-
-    fun buildSeedSupplementScript(seedUrl: String, userBlockRules: Set<String>): String {
-        val withSeed = SEED_SUPPLEMENT_JS.replace("/*SEED_URL*/\"\"", JSONObject.quote(seedUrl.trim()))
-        return injectUserBlockRules(withSeed, userBlockRules)
-    }
-
     private fun injectUserBlockRules(script: String, userBlockRules: Set<String>): String {
         if (userBlockRules.isEmpty()) return script
         val arr = JSONArray()
@@ -109,15 +96,7 @@ object GalleryImageExtractor {
         return script.replace("/*USER_BLOCK_RULES*/[]", arr.toString())
     }
 
-    /**
-     * 菜单「看图」列表 + 点击补充的相似图 + 当前点击图（去重保序）。
-     */
-    fun mergeForSeed(
-        scanned: List<GalleryImage>,
-        supplement: List<GalleryImage>,
-        seedUrl: String,
-    ): List<GalleryImage> = mergeGalleryImages(seedUrl, scanned, supplement)
-
+    /** 扫描列表与长按焦点图合并（去重保序）。 */
     fun mergeGalleryImages(seedUrl: String, vararg parts: List<GalleryImage>): List<GalleryImage> {
         val merged = LinkedHashMap<String, GalleryImage>()
         fun absorb(img: GalleryImage) {
@@ -129,9 +108,21 @@ object GalleryImageExtractor {
         parts.forEach { list -> list.forEach { absorb(it) } }
         val target = seedUrl.trim()
         if (target.isNotEmpty()) {
-            absorb(GalleryImage(url = target))
+            val alreadyListed = merged.values.any { galleryImageMatchesUrl(it.url, target) }
+            if (!alreadyListed) {
+                absorb(GalleryImage(url = target))
+            }
         }
         return merged.values.toList()
+    }
+
+    /** 长按 URL 与扫描 URL 可能只有 query/写法不同，或与同图懒加载地址路径不同。 */
+    fun galleryImageMatchesUrl(imageUrl: String, targetUrl: String): Boolean {
+        val a = imageUrl.trim()
+        val b = targetUrl.trim()
+        if (a.isEmpty() || b.isEmpty()) return false
+        if (a.equals(b, ignoreCase = true)) return true
+        return galleryUrlDedupeKey(a) == galleryUrlDedupeKey(b)
     }
 
     /**
@@ -167,10 +158,8 @@ object GalleryImageExtractor {
     }
 
     fun indexOfImageUrl(images: List<GalleryImage>, url: String): Int {
-        val key = galleryUrlDedupeKey(url)
-        if (key.isEmpty()) return 0
-        images.indexOfFirst { galleryUrlDedupeKey(it.url) == key }.takeIf { it >= 0 }?.let { return it }
-        return 0
+        if (url.isBlank()) return -1
+        return images.indexOfFirst { galleryImageMatchesUrl(it.url, url) }
     }
 
     fun fromArticleHtml(pageHtml: String, pageUrl: String, userBlockRules: Set<String> = emptySet()): List<GalleryImage> {
@@ -240,6 +229,9 @@ object GalleryImageExtractor {
 
     private fun resolveImgSrc(img: Element, baseUrl: String): String? {
         val candidates = buildList {
+            add(img.attr("abs:src").ifBlank { absUrl(img.attr("src"), baseUrl) })
+            addAll(srcFromSrcset(img.attr("srcset"), baseUrl))
+            addAll(srcFromSrcset(img.attr("data-srcset"), baseUrl))
             for (name in lazyAttrNames) {
                 val raw = img.attr(name).ifBlank { null } ?: continue
                 add(absUrl(raw, baseUrl))
@@ -247,9 +239,6 @@ object GalleryImageExtractor {
                     addAll(srcFromSrcset(raw, baseUrl))
                 }
             }
-            addAll(srcFromSrcset(img.attr("srcset"), baseUrl))
-            addAll(srcFromSrcset(img.attr("data-srcset"), baseUrl))
-            add(img.attr("abs:src").ifBlank { absUrl(img.attr("src"), baseUrl) })
         }
         return candidates.firstOrNull { url ->
             url.isNotBlank() &&
@@ -377,6 +366,10 @@ object GalleryImageExtractor {
           }
           function resolveImg(img) {
             var candidates = [];
+            if (img.currentSrc) candidates.push(absUrl(img.currentSrc));
+            if (img.src) candidates.push(absUrl(img.src));
+            var srcset = fromSrcset(img.getAttribute('srcset') || img.getAttribute('data-srcset'));
+            if (srcset) candidates.push(absUrl(srcset));
             for (var i = 0; i < lazyAttrs.length; i++) {
               var v = img.getAttribute(lazyAttrs[i]);
               if (v) {
@@ -384,10 +377,6 @@ object GalleryImageExtractor {
                 if (v.indexOf(',') >= 0) candidates.push(absUrl(fromSrcset(v)));
               }
             }
-            var srcset = fromSrcset(img.getAttribute('srcset') || img.getAttribute('data-srcset'));
-            if (srcset) candidates.push(absUrl(srcset));
-            if (img.currentSrc) candidates.push(absUrl(img.currentSrc));
-            if (img.src) candidates.push(absUrl(img.src));
             for (var c = 0; c < candidates.length; c++) {
               if (usable(candidates[c])) return candidates[c];
             }
@@ -438,200 +427,6 @@ object GalleryImageExtractor {
           root.querySelectorAll('img').forEach(considerImg);
           root.querySelectorAll('picture source[srcset], source[srcset]').forEach(considerSource);
           root.querySelectorAll('[style*="background"]').forEach(considerBackground);
-          return JSON.stringify(out);
-        })();
-    """
-
-    /**
-     * 按点击的图片在全页补扫「相似图」（同图床目录、同一 DOM 图集容器等），
-     * 规则比正文扫描略宽，便于把未进「全部图片」的条目并进来。
-     */
-    private const val SEED_SUPPLEMENT_JS = """
-        (function(){
-          var seed = /*SEED_URL*/"";
-          var adRe = /(?:^|[^a-z0-9])(?:ads?|banners?|sponsor|promo|tracking|pixel|sprite|logos?|icons?|avatars?|emoji|favicon|badge|qr(?:code)?|spinner|loading|btns?|buttons?|share|social)(?:[^a-z0-9]|$)/i;
-          var placeholderRe = /(?:^data:)|(?:1x1|spacer|blank|transparent|placeholder|loading\.gif|ajax-loader)/i;
-          var lazyAttrs = [
-            'data-src','data-original','data-lazy-src','data-lazy','data-url','data-echo',
-            'data-actualsrc','data-actual-src','data-big','data-large','data-src-retina',
-            'zoomfile','file','data-zoom-image'
-          ];
-          var minSideRelaxed = 48;
-          var userBlockRules = /*USER_BLOCK_RULES*/[];
-          var out = [];
-          var seen = {};
-          function blockedByUser(url, blob) {
-            var hay = (url + ' ' + (blob || '')).toLowerCase();
-            for (var i = 0; i < userBlockRules.length; i++) {
-              var r = String(userBlockRules[i] || '').toLowerCase();
-              if (r && hay.indexOf(r) >= 0) return true;
-            }
-            return false;
-          }
-          function absUrl(src) {
-            if (!src) return '';
-            try { return new URL(src, location.href).href; } catch (e) { return ''; }
-          }
-          function fromSrcset(ss) {
-            if (!ss) return '';
-            var parts = ss.split(',');
-            var last = '';
-            for (var i = 0; i < parts.length; i++) {
-              var u = parts[i].trim().split(/\s+/)[0];
-              if (u) last = u;
-            }
-            return last || '';
-          }
-          function usable(url) {
-            return !!url && /^https?:/i.test(url) && !placeholderRe.test(url);
-          }
-          function dedupeKey(url) {
-            if (!url) return '';
-            try {
-              var u = new URL(url, location.href);
-              var host = (u.hostname || '').toLowerCase().replace(/^www\./, '');
-              var path = decodeURIComponent(u.pathname || '');
-              path = path.replace(/\/+/g, '/').replace(/\/$/, '');
-              return host + path;
-            } catch (e) {
-              return url.split('#')[0].split('?')[0].toLowerCase();
-            }
-          }
-          function normPath(u) {
-            return dedupeKey(u);
-          }
-          function urlDir(u) {
-            try {
-              var p = new URL(u).pathname;
-              var i = p.lastIndexOf('/');
-              return i > 0 ? p.substring(0, i + 1) : '/';
-            } catch (e) { return ''; }
-          }
-          function collectImgCandidates(img) {
-            var candidates = [];
-            for (var i = 0; i < lazyAttrs.length; i++) {
-              var v = img.getAttribute(lazyAttrs[i]);
-              if (v) {
-                candidates.push(absUrl(v));
-                if (v.indexOf(',') >= 0) candidates.push(absUrl(fromSrcset(v)));
-              }
-            }
-            var srcset = fromSrcset(img.getAttribute('srcset') || img.getAttribute('data-srcset'));
-            if (srcset) candidates.push(absUrl(srcset));
-            if (img.currentSrc) candidates.push(absUrl(img.currentSrc));
-            if (img.src) candidates.push(absUrl(img.src));
-            var outUrls = [];
-            var seenLocal = {};
-            for (var c = 0; c < candidates.length; c++) {
-              var u = candidates[c];
-              if (!usable(u) || seenLocal[u]) continue;
-              seenLocal[u] = true;
-              outUrls.push(u);
-            }
-            return outUrls;
-          }
-          function resolveImg(img) {
-            var all = collectImgCandidates(img);
-            return all.length ? all[0] : '';
-          }
-          function hintBlob(el) {
-            var blob = (el.className || '') + ' ' + (el.id || '') + ' ' + (el.getAttribute('alt') || '');
-            if (el.parentElement) {
-              blob += ' ' + (el.parentElement.className || '') + ' ' + (el.parentElement.id || '');
-            }
-            return blob;
-          }
-          function push(url, imgEl) {
-            if (!usable(url)) return;
-            var dk = dedupeKey(url);
-            if (!dk || seen[dk]) return;
-            var blob = imgEl ? hintBlob(imgEl) : '';
-            if (blockedByUser(url, blob) || adRe.test(url) || adRe.test(blob)) return;
-            var w = 0, h = 0, alt = '';
-            if (imgEl) {
-              w = imgEl.naturalWidth || parseInt(imgEl.getAttribute('width'), 10) || 0;
-              h = imgEl.naturalHeight || parseInt(imgEl.getAttribute('height'), 10) || 0;
-              alt = imgEl.alt || '';
-              if (w > 0 && h > 0 && (w < minSideRelaxed || h < minSideRelaxed)) return;
-            }
-            seen[dk] = true;
-            out.push({ url: url, w: w, h: h, alt: alt });
-          }
-          function findSeedImg() {
-            if (!seed) return null;
-            var seedNorm = normPath(seed);
-            var imgs = document.body ? document.body.querySelectorAll('img') : [];
-            for (var i = 0; i < imgs.length; i++) {
-              var all = collectImgCandidates(imgs[i]);
-              for (var j = 0; j < all.length; j++) {
-                var s = all[j];
-                if (s === seed || normPath(s) === seedNorm) return imgs[i];
-              }
-            }
-            return null;
-          }
-          var seedImg = findSeedImg();
-          push(seed, seedImg);
-          var seedDir = urlDir(seed);
-          var clusterBest = null;
-          var clusterCount = 0;
-          if (seedImg) {
-            var el = seedImg;
-            for (var depth = 0; depth < 14 && el; depth++) {
-              var imgs = el.querySelectorAll('img');
-              var count = 0;
-              for (var j = 0; j < imgs.length; j++) {
-                if (resolveImg(imgs[j])) count++;
-              }
-              if (count >= 2 && count <= 60) {
-                clusterBest = el;
-                clusterCount = count;
-                if (count >= 3) break;
-              }
-              el = el.parentElement;
-            }
-            if (clusterBest) {
-              clusterBest.querySelectorAll('img').forEach(function(img) {
-                var s = resolveImg(img);
-                if (s) push(s, img);
-              });
-            }
-          }
-          if (document.body) {
-            document.body.querySelectorAll('img').forEach(function(img) {
-              var s = resolveImg(img);
-              if (!s) return;
-              if (seedDir.length > 1 && urlDir(s) === seedDir) push(s, img);
-            });
-            document.body.querySelectorAll('picture source[srcset], source[srcset]').forEach(function(source) {
-              var ss = fromSrcset(source.getAttribute('srcset') || '');
-              if (!ss) return;
-              var s = absUrl(ss);
-              if (seedDir.length > 1 && urlDir(s) === seedDir) push(s, null);
-            });
-            document.body.querySelectorAll('[style*="background"]').forEach(function(el) {
-              if (clusterBest && !clusterBest.contains(el)) return;
-              var style = el.getAttribute('style') || '';
-              if (!/background/i.test(style)) return;
-              var re = /url\(\s*['"]?([^'")]+)['"]?\s*\)/ig;
-              var m;
-              while ((m = re.exec(style))) {
-                var s = absUrl(m[1]);
-                if (usable(s)) push(s, null);
-              }
-            });
-          }
-          if (out.length <= 2 && document.body) {
-            document.body.querySelectorAll('img').forEach(function(img) {
-              var s = resolveImg(img);
-              if (s) push(s, img);
-            });
-            document.body.querySelectorAll('picture source[srcset], source[srcset]').forEach(function(source) {
-              var ss = fromSrcset(source.getAttribute('srcset') || '');
-              if (!ss) return;
-              push(absUrl(ss), null);
-            });
-          }
           return JSON.stringify(out);
         })();
     """
