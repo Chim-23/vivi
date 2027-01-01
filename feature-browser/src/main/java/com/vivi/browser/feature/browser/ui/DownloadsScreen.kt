@@ -406,7 +406,7 @@ fun DownloadsScreen(
                         },
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text("导入 Download/vivi 文件夹（含子目录）")
+                        Text("从全部 vivi 下载目录导入（含子目录）")
                     }
                     TextButton(
                         onClick = {

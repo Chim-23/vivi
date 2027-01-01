@@ -18,6 +18,7 @@ import com.vivi.browser.data.prefs.DownloadListPasswordLock
 import com.vivi.browser.data.prefs.UserPreferences
 import com.vivi.browser.feature.browser.ui.DownloadListLockDialog
 import com.vivi.browser.download.DownloadFileActions
+import com.vivi.browser.download.DownloadStorageLocation
 import com.vivi.browser.download.DownloadHelper
 import com.vivi.browser.download.DownloadListItem
 import com.vivi.browser.download.DownloadListThumbnailBlurMode
@@ -133,6 +134,7 @@ data class BrowserUiState(
     val downloadListShowThumbnails: Boolean = true,
     val downloadListTapToOpen: Boolean = true,
     val downloadListThumbnailBlurMode: DownloadListThumbnailBlurMode = DownloadListThumbnailBlurMode.All,
+    val downloadStorageLocation: String = DownloadStorageLocation.PUBLIC_DOWNLOAD,
     val bookmarkAutoSyncToDownload: Boolean = false,
     val bookmarkSubpage: BookmarkSubpage = BookmarkSubpage.None,
     val downloadListPasswordLockEnabled: Boolean = false,
@@ -473,26 +475,34 @@ class BrowserViewModel @Inject constructor(
                     userPreferences.downloadListShowThumbnails,
                     userPreferences.downloadListTapToOpen,
                     userPreferences.downloadListThumbnailBlurMode,
+                ) { showThumbs, tapOpen, blurMode ->
+                    Triple(showThumbs, tapOpen, blurMode)
+                },
+                combine(
+                    userPreferences.downloadStorageLocation,
                     userPreferences.bookmarkAutoSyncToDownload,
                     userPreferences.downloadListPasswordLockEnabled,
-                ) { showThumbs, tapOpen, blurMode, bookmarkAutoSync, downloadLock ->
-                    PrefsDownloadListSnapshot(
-                        showThumbnails = showThumbs,
-                        tapToOpen = tapOpen,
-                        thumbnailBlurMode = DownloadListThumbnailBlurMode.fromStorage(blurMode),
-                        bookmarkAutoSyncToDownload = bookmarkAutoSync,
-                        passwordLockEnabled = downloadLock,
-                    )
+                ) { storageLoc, bookmarkAutoSync, downloadLock ->
+                    Triple(storageLoc, bookmarkAutoSync, downloadLock)
                 },
                 userPreferences.downloadListPasswordTrust10Min,
-            ) { downloadPrefs, trust10Min ->
-                downloadPrefs.copy(passwordTrust10Min = trust10Min)
+            ) { (showThumbs, tapOpen, blurMode), (storageLoc, bookmarkAutoSync, downloadLock), trust10Min ->
+                PrefsDownloadListSnapshot(
+                    showThumbnails = showThumbs,
+                    tapToOpen = tapOpen,
+                    thumbnailBlurMode = DownloadListThumbnailBlurMode.fromStorage(blurMode),
+                    downloadStorageLocation = DownloadStorageLocation.normalize(storageLoc),
+                    bookmarkAutoSyncToDownload = bookmarkAutoSync,
+                    passwordLockEnabled = downloadLock,
+                    passwordTrust10Min = trust10Min,
+                )
             },
         ) { chrome, downloadPrefs ->
             chrome.copy(
                 downloadListShowThumbnails = downloadPrefs.showThumbnails,
                 downloadListTapToOpen = downloadPrefs.tapToOpen,
                 downloadListThumbnailBlurMode = downloadPrefs.thumbnailBlurMode,
+                downloadStorageLocation = downloadPrefs.downloadStorageLocation,
                 bookmarkAutoSyncToDownload = downloadPrefs.bookmarkAutoSyncToDownload,
                 downloadListPasswordLockEnabled = downloadPrefs.passwordLockEnabled,
                 downloadListPasswordTrust10Min = downloadPrefs.passwordTrust10Min,
@@ -522,6 +532,7 @@ class BrowserViewModel @Inject constructor(
             downloadListTapToOpen = chrome.downloadListTapToOpen,
             downloadListThumbnailBlurMode = chrome.downloadListThumbnailBlurMode,
             bookmarkAutoSyncToDownload = chrome.bookmarkAutoSyncToDownload,
+            downloadStorageLocation = chrome.downloadStorageLocation,
             downloadListPasswordLockEnabled = chrome.downloadListPasswordLockEnabled,
             downloadListPasswordTrust10Min = chrome.downloadListPasswordTrust10Min,
         )
@@ -536,6 +547,7 @@ class BrowserViewModel @Inject constructor(
         val downloadListShowThumbnails: Boolean = true,
         val downloadListTapToOpen: Boolean = true,
         val downloadListThumbnailBlurMode: DownloadListThumbnailBlurMode = DownloadListThumbnailBlurMode.All,
+        val downloadStorageLocation: String = DownloadStorageLocation.PUBLIC_DOWNLOAD,
         val bookmarkAutoSyncToDownload: Boolean = false,
         val downloadListPasswordLockEnabled: Boolean = false,
         val downloadListPasswordTrust10Min: Boolean = false,
@@ -545,6 +557,7 @@ class BrowserViewModel @Inject constructor(
         val showThumbnails: Boolean,
         val tapToOpen: Boolean,
         val thumbnailBlurMode: DownloadListThumbnailBlurMode,
+        val downloadStorageLocation: String,
         val bookmarkAutoSyncToDownload: Boolean,
         val passwordLockEnabled: Boolean,
         val passwordTrust10Min: Boolean = false,
@@ -653,6 +666,7 @@ class BrowserViewModel @Inject constructor(
             downloadListShowThumbnails = prefs.downloadListShowThumbnails,
             downloadListTapToOpen = prefs.downloadListTapToOpen,
             downloadListThumbnailBlurMode = prefs.downloadListThumbnailBlurMode,
+            downloadStorageLocation = prefs.downloadStorageLocation,
             showVideoBarDismissDialog = overlayUi.showVideoBarDismissDialog,
             videoDownloadPrompt = overlayUi.videoDownloadPrompt,
             videoDownloadNamePrompt = overlayUi.videoDownloadNamePrompt,
@@ -721,6 +735,7 @@ class BrowserViewModel @Inject constructor(
         val downloadListShowThumbnails: Boolean,
         val downloadListTapToOpen: Boolean,
         val downloadListThumbnailBlurMode: DownloadListThumbnailBlurMode,
+        val downloadStorageLocation: String,
         val bookmarkAutoSyncToDownload: Boolean,
         val downloadListPasswordLockEnabled: Boolean,
         val downloadListPasswordTrust10Min: Boolean,
@@ -1235,7 +1250,7 @@ class BrowserViewModel @Inject constructor(
         items
             .filter { it.canOpenFile && !ImageUrls.isImageFileName(it.fileName) }
             .mapNotNull { entry ->
-                val file = DownloadFileActions.resolveFile(entry.filePath, entry.fileName)
+                val file = DownloadFileActions.resolveFile(appContext, entry.filePath, entry.fileName)
                 if (!file.isFile) return@mapNotNull null
                 val uri = DownloadFileActions.localPlaybackUri(appContext, entry.filePath, entry.fileName)
                     ?: return@mapNotNull null
@@ -1244,13 +1259,18 @@ class BrowserViewModel @Inject constructor(
 
     fun openDownloadFolder(item: DownloadListItem) {
         if (!downloadHelper.openDownloadFolder(item)) {
-            notifyBrief("无法打开文件管理，请查看 Download/vivi")
+            notifyBrief("无法打开所在文件夹")
         }
     }
 
     fun openViviDownloadFolder() {
-        if (!downloadHelper.openViviDownloadFolder()) {
-            notifyBrief("无法打开文件管理，请查看 Download/vivi")
+        viewModelScope.launch {
+            if (!downloadHelper.openViviDownloadFolder()) {
+                val label = DownloadStorageLocation.displayLabel(
+                    userPreferences.downloadStorageLocation.first(),
+                )
+                notifyBrief("无法打开文件管理，请查看「$label」目录")
+            }
         }
     }
 
@@ -1699,6 +1719,28 @@ class BrowserViewModel @Inject constructor(
         }
     }
 
+    fun setDownloadStorageLocation(location: String) {
+        viewModelScope.launch {
+            userPreferences.setDownloadStorageLocation(location)
+        }
+    }
+
+    fun migrateDownloadsToSelectedStorage() {
+        viewModelScope.launch {
+            val result = downloadHelper.migrateAllToPreferredStorage()
+            val summary = when {
+                result.filesFailed > 0 ->
+                    "已迁移 ${result.filesMoved} 个文件，${result.filesFailed} 个失败；" +
+                        "已更新 ${result.recordsUpdated} 条记录"
+                result.filesMoved == 0 && result.recordsUpdated == 0 ->
+                    "没有需要迁移的文件"
+                else ->
+                    "已迁移 ${result.filesMoved} 个文件，更新 ${result.recordsUpdated} 条记录"
+            }
+            notifyBrief(summary)
+        }
+    }
+
     fun setHideVideoResourceBar(hide: Boolean) {
         viewModelScope.launch {
             userPreferences.setHideVideoResourceBar(hide)
@@ -2059,7 +2101,8 @@ class BrowserViewModel @Inject constructor(
 
     fun refreshBookmarkFolderFiles() {
         viewModelScope.launch(Dispatchers.IO) {
-            bookmarkFolderFiles.value = BookmarkDownloadFolder.listFiles().map { file ->
+            val location = userPreferences.downloadStorageLocation.first()
+            bookmarkFolderFiles.value = BookmarkDownloadFolder.listFiles(appContext, location).map { file ->
                 BookmarkFolderFileUi(
                     name = file.name,
                     sizeLabel = formatBookmarkFileSize(file.length()),
@@ -2071,7 +2114,8 @@ class BrowserViewModel @Inject constructor(
 
     fun deleteBookmarkFolderFile(fileName: String) {
         viewModelScope.launch(Dispatchers.IO) {
-            val ok = BookmarkDownloadFolder.deleteFile(fileName)
+            val location = userPreferences.downloadStorageLocation.first()
+            val ok = BookmarkDownloadFolder.deleteFile(appContext, location, fileName)
             refreshBookmarkFolderFiles()
             notifyBrief(if (ok) "已删除 $fileName" else "删除失败")
         }
@@ -2079,7 +2123,8 @@ class BrowserViewModel @Inject constructor(
 
     fun importBookmarkFromDownloadFile(fileName: String) {
         viewModelScope.launch(Dispatchers.IO) {
-            val html = BookmarkDownloadFolder.readText(fileName)
+            val location = userPreferences.downloadStorageLocation.first()
+            val html = BookmarkDownloadFolder.readText(appContext, location, fileName)
             if (html.isNullOrBlank()) {
                 notifyBrief("无法读取文件")
                 return@launch
@@ -2107,12 +2152,13 @@ class BrowserViewModel @Inject constructor(
                 if (fp == lastAutoSyncFingerprint) return@withLock
             }
             withContext(Dispatchers.IO) {
+                val location = userPreferences.downloadStorageLocation.first()
                 val html = BookmarkHtmlExport.toNetscapeHtml(bookmarks)
                 val written = runCatching {
                     if (trigger == BookmarkSyncRecord.TRIGGER_AUTO) {
-                        BookmarkDownloadFolder.writeAutoSyncFile(html)
+                        BookmarkDownloadFolder.writeAutoSyncFile(appContext, location, html)
                     } else {
-                        BookmarkDownloadFolder.writeManualExport(html)
+                        BookmarkDownloadFolder.writeManualExport(appContext, location, html)
                     }
                 }
                 val now = System.currentTimeMillis()
@@ -2132,7 +2178,8 @@ class BrowserViewModel @Inject constructor(
                             )
                         } else {
                             notifyBrief(
-                                "已导出到 Download/vivi/${BookmarkDownloadFolder.FOLDER_NAME}/${file.name}",
+                                "已导出到「${DownloadStorageLocation.displayLabel(location)}」/" +
+                                    "${BookmarkDownloadFolder.FOLDER_NAME}/${file.name}",
                             )
                         }
                     },

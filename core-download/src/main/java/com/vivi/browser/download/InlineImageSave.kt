@@ -2,14 +2,13 @@ package com.vivi.browser.download
 
 import android.content.Context
 import android.net.Uri
-import android.os.Environment
 import android.util.Base64
 import java.io.File
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 import java.util.UUID
 
-/** 网页内联图（blob / data / 看图缓存文件）落盘到 Download/vivi。 */
+/** 网页内联图（blob / data / 看图缓存文件）落盘到当前 Vivi 下载目录。 */
 object InlineImageSave {
 
     const val STORED_URL_MARKER: String = "inline:local"
@@ -34,14 +33,12 @@ object InlineImageSave {
 
     fun saveToDownloads(
         context: Context,
+        targetDir: File,
         sourceUrl: String,
         fileName: String,
         convertToJpeg: Boolean,
     ): Result<File> = runCatching {
-        val dir = File(
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-            "vivi",
-        ).apply { mkdirs() }
+        val dir = targetDir.apply { mkdirs() }
         val safeName = ImageUrls.sanitizeFileName(fileName, fallback = defaultName(convertToJpeg))
         val output = File(dir, safeName)
         val t = sourceUrl.trim()

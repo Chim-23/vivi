@@ -3,9 +3,10 @@ package com.vivi.browser.download
 import android.app.DownloadManager
 import android.content.Context
 import android.net.Uri
-import android.os.Environment
 import com.vivi.browser.data.dao.DownloadDao
 import com.vivi.browser.data.entity.DownloadEntity
+import com.vivi.browser.data.prefs.UserPreferences
+import kotlinx.coroutines.flow.first
 import dagger.hilt.android.qualifiers.ApplicationContext
 import androidx.media3.common.util.UnstableApi
 import kotlinx.coroutines.CoroutineScope
@@ -32,6 +33,7 @@ import kotlin.math.roundToInt
 class DownloadHelper @Inject constructor(
     @ApplicationContext private val context: Context,
     private val downloadDao: DownloadDao,
+    private val userPreferences: UserPreferences,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val userAgentDefault =
@@ -70,8 +72,20 @@ class DownloadHelper @Inject constructor(
     fun openDownloadFolder(item: DownloadListItem): Boolean =
         DownloadFileActions.openInFileManager(context, item.filePath, item.fileName)
 
-    fun openViviDownloadFolder(): Boolean =
-        DownloadFileActions.openViviFolder(context)
+    suspend fun openViviDownloadFolder(): Boolean {
+        val location = userPreferences.downloadStorageLocation.first()
+        return DownloadFileActions.openViviFolder(context, location)
+    }
+
+    suspend fun migrateAllToPreferredStorage(): DownloadStorageMigrationResult {
+        val location = userPreferences.downloadStorageLocation.first()
+        return DownloadStorageMigration.migrateAllTo(context, downloadDao, location)
+    }
+
+    private suspend fun currentDownloadDir(): File {
+        val location = userPreferences.downloadStorageLocation.first()
+        return ViviDownloadStorage.ensureRoot(context, location)
+    }
 
     suspend fun deleteDownloads(ids: List<Long>, removeLocalFiles: Boolean = true): Int {
         if (ids.isEmpty()) return 0
@@ -82,7 +96,7 @@ class DownloadHelper @Inject constructor(
                 if (entry.systemDownloadId > 0L) {
                     runCatching { dm.remove(entry.systemDownloadId) }
                 }
-                val file = DownloadFileActions.resolveFile(entry.filePath, entry.fileName)
+                val file = DownloadFileActions.resolveFile(context, entry.filePath, entry.fileName)
                 if (file.isFile) {
                     runCatching { file.delete() }
                 }
@@ -100,14 +114,10 @@ class DownloadHelper @Inject constructor(
 
     fun enqueue(url: String, userAgent: String?, fileName: String?, referer: String? = null) {
         val name = fileName ?: MediaDownloadNames.randomViviName("bin")
-        val dir = File(
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-            "vivi",
-        )
-        dir.mkdirs()
-        val output = File(dir, name)
         val ua = userAgent ?: userAgentDefault
         scope.launch {
+            val dir = currentDownloadDir()
+            val output = File(dir, name)
             val rowId = downloadDao.insert(
                 DownloadEntity(
                     url = url,
@@ -245,11 +255,11 @@ class DownloadHelper @Inject constructor(
     suspend fun renameCompletedDownload(id: Long, newFileName: String): String? {
         val entity = downloadDao.getById(id) ?: return "记录不存在"
         if (entity.status != "completed") return "仅可重命名已完成的下载"
-        val file = DownloadFileActions.resolveFile(entity.filePath, entity.fileName)
+        val file = DownloadFileActions.resolveFile(context, entity.filePath, entity.fileName)
         if (!file.isFile) return "本地文件不存在"
         val sanitized = VideoUrls.sanitizeFileName(newFileName, fallback = entity.fileName)
         if (sanitized == entity.fileName) return null
-        val target = File(file.parentFile ?: DownloadFileActions.viviDownloadDir(), sanitized)
+        val target = File(file.parentFile ?: currentDownloadDir(), sanitized)
         if (target.exists() && target.absolutePath != file.absolutePath) {
             return "文件名已存在"
         }
@@ -263,7 +273,13 @@ class DownloadHelper @Inject constructor(
         name: String,
         convertToJpeg: Boolean,
     ): String = withContext(Dispatchers.IO) {
-        val saved = InlineImageSave.saveToDownloads(context, sourceUrl, name, convertToJpeg).getOrThrow()
+        val saved = InlineImageSave.saveToDownloads(
+            context,
+            currentDownloadDir(),
+            sourceUrl,
+            name,
+            convertToJpeg,
+        ).getOrThrow()
         downloadDao.insert(
             DownloadEntity(
                 url = InlineImageSave.STORED_URL_MARKER,
@@ -283,11 +299,7 @@ class DownloadHelper @Inject constructor(
         userAgent: String,
         name: String,
     ): String = withContext(Dispatchers.IO) {
-        val dir = File(
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-            "vivi",
-        )
-        dir.mkdirs()
+        val dir = currentDownloadDir()
         val output = File(dir, name)
         val rowId = downloadDao.insert(
             DownloadEntity(
@@ -320,11 +332,7 @@ class DownloadHelper @Inject constructor(
         userAgent: String?,
         name: String,
     ): String = withContext(Dispatchers.IO) {
-        val dir = File(
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-            "vivi",
-        )
-        dir.mkdirs()
+        val dir = currentDownloadDir()
         val output = File(dir, name)
         val rowId = downloadDao.insert(
             DownloadEntity(

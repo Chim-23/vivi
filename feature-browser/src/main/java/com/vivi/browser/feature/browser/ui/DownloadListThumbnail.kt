@@ -42,7 +42,7 @@ fun DownloadListThumbnail(
     val localPath = remember(item.id, item.filePath, item.fileName, item.canOpenFile) {
         if (!item.canOpenFile) return@remember null
         if (DownloadFileActions.isContentPath(item.filePath)) return@remember null
-        val file = DownloadFileActions.resolveFile(item.filePath, item.fileName)
+        val file = DownloadFileActions.resolveFile(context, item.filePath, item.fileName)
         file.takeIf { it.isFile }?.absolutePath
     }
     val localUri = remember(item.id, item.filePath, item.fileName, item.canOpenFile) {

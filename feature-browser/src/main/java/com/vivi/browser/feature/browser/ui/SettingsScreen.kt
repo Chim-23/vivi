@@ -41,6 +41,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import com.vivi.browser.design.ViviRadius
 import com.vivi.browser.design.ViviSpacing
+import com.vivi.browser.download.DownloadStorageLocation
 import com.vivi.browser.feature.browser.BrowserUiState
 import com.vivi.browser.feature.browser.BrowserViewModel
 import com.vivi.browser.web.ExternalUriBlockRules
@@ -130,6 +131,32 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text("清除在线播放缓存")
+                }
+            }
+            item {
+                Spacer(modifier = Modifier.height(ViviSpacing.md))
+                val storageLabel = DownloadStorageLocation.displayLabel(state.downloadStorageLocation)
+                SettingPopupSelect(
+                    label = "默认下载目录",
+                    subtitle = DownloadStorageLocation.subtitle(state.downloadStorageLocation),
+                    selectedLabel = storageLabel,
+                ) { onDismiss ->
+                    DownloadStorageLocation.all.forEach { (id, title) ->
+                        SettingSelectMenuItem(
+                            title = title,
+                            selected = id == state.downloadStorageLocation,
+                            onClick = {
+                                viewModel.setDownloadStorageLocation(id)
+                                onDismiss()
+                            },
+                        )
+                    }
+                }
+                TextButton(
+                    onClick = viewModel::migrateDownloadsToSelectedStorage,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("将已有下载文件迁移到当前所选目录")
                 }
             }
             item {

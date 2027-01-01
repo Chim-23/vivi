@@ -1,0 +1,17 @@
+---
+description: Vivi 改代码后默认打包并 adb 安装到设备
+alwaysApply: true
+---
+
+# Android 构建与安装
+
+在完成会改变 App 行为的代码修改后（除非用户明确说不要装包），在回复收尾前执行：
+
+```bash
+export JAVA_HOME=/Library/Java/JavaVirtualMachines/zulu-17.jdk/Contents/Home
+cd /Users/mac/code/vivi
+gradle :app:assembleDebug -q && adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+- 仅文档/注释/纯理论问答且未动可编译代码时不必装包。
+- 安装失败时根据 logcat 或构建错误排查并重试；勿默认要求用户手动安装。

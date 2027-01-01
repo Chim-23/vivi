@@ -54,9 +54,10 @@ object LocalDownloadMediaImport {
         context: Context,
         downloadDao: DownloadDao,
     ): LocalDownloadMediaImportResult {
-        val root = DownloadFileActions.viviDownloadDir()
-        root.mkdirs()
-        val candidates = scanMediaFiles(root).map { file ->
+        val files = ViviDownloadStorage.allRoots(context)
+            .flatMap { dir -> scanMediaFiles(dir) }
+            .distinctBy { it.canonicalPath }
+        val candidates = files.map { file ->
             ImportCandidate(
                 uri = "file://${file.absolutePath}",
                 fileName = file.name,
@@ -148,7 +149,7 @@ object LocalDownloadMediaImport {
     private fun dedupeKey(@Suppress("UNUSED_PARAMETER") context: Context, entity: DownloadEntity): String? {
         if (DownloadFileActions.isContentPath(entity.filePath)) return entity.filePath
         return runCatching {
-            DownloadFileActions.resolveFile(entity.filePath, entity.fileName).canonicalPath
+            DownloadFileActions.resolveFile(context, entity.filePath, entity.fileName).canonicalPath
         }.getOrNull()
     }
 

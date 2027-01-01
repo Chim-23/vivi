@@ -44,6 +44,7 @@ class UserPreferences(private val context: Context) {
         val downloadListTapToOpen = booleanPreferencesKey("download_list_tap_to_open")
         val downloadListBlurThumbnails = booleanPreferencesKey("download_list_blur_thumbnails")
         val downloadListThumbnailBlurMode = stringPreferencesKey("download_list_thumbnail_blur_mode")
+        val downloadStorageLocation = stringPreferencesKey("download_storage_location")
         val bookmarkAutoSyncToDownload = booleanPreferencesKey("bookmark_auto_sync_to_download")
         val bookmarkSyncHistoryJson = stringPreferencesKey("bookmark_sync_history_json")
         val legacyBlankHomeMigrated = booleanPreferencesKey("legacy_blank_home_migrated_v1")
@@ -116,6 +117,9 @@ class UserPreferences(private val context: Context) {
     }
     val downloadListTapToOpen: Flow<Boolean> = context.dataStore.data.map {
         it[Keys.downloadListTapToOpen] ?: true
+    }
+    val downloadStorageLocation: Flow<String> = context.dataStore.data.map {
+        it[Keys.downloadStorageLocation] ?: "public_download"
     }
     val bookmarkAutoSyncToDownload: Flow<Boolean> = context.dataStore.data.map {
         it[Keys.bookmarkAutoSyncToDownload] ?: false
@@ -289,6 +293,15 @@ class UserPreferences(private val context: Context) {
 
     suspend fun setDownloadListTapToOpen(enabled: Boolean) {
         context.dataStore.edit { it[Keys.downloadListTapToOpen] = enabled }
+    }
+
+    suspend fun setDownloadStorageLocation(location: String) {
+        context.dataStore.edit {
+            it[Keys.downloadStorageLocation] = when (location) {
+                "app_external", "app_internal" -> location
+                else -> "public_download"
+            }
+        }
     }
 
     suspend fun setDownloadListThumbnailBlurMode(mode: String) {

@@ -170,7 +170,7 @@ fun BookmarksScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(ViviSpacing.sm)) {
                         BookmarkSyncSettingRow(
                             label = "书签变动时自动同步",
-                            subtitle = "写入 Download/vivi/书签/bookmarks.html",
+                            subtitle = "写入当前默认下载目录/书签/bookmarks.html",
                             checked = bookmarkAutoSync,
                             onChecked = onBookmarkAutoSyncChange,
                         )

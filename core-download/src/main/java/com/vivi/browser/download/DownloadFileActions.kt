@@ -16,29 +16,24 @@ object DownloadFileActions {
 
     fun isContentPath(filePath: String): Boolean = filePath.startsWith("content://")
 
-    fun resolveFile(filePath: String, fileName: String): File {
+    fun resolveFile(context: Context, filePath: String, fileName: String): File {
         if (isContentPath(filePath)) {
             error("content URI 请使用 localPlaybackUri / completedFileExists")
         }
         if (filePath.startsWith("/")) return File(filePath)
-        return File(
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-            "vivi/$fileName",
-        )
+        val fallbackRoot = viviDownloadDir(context, DownloadStorageLocation.PUBLIC_DOWNLOAD)
+        return File(fallbackRoot, fileName)
     }
 
-    fun viviDownloadDir(): File =
-        File(
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-            "vivi",
-        )
+    fun viviDownloadDir(context: Context, location: String): File =
+        ViviDownloadStorage.root(context, location)
 
     /** 内置播放器用的可读 URI（优先 content:// FileProvider，便于 ExoPlayer 读本地文件）。 */
     fun localPlaybackUri(context: Context, filePath: String, fileName: String): String? {
         if (isContentPath(filePath)) {
             return filePath.takeIf { completedFileExists(context, filePath, fileName) }
         }
-        val file = resolveFile(filePath, fileName)
+        val file = resolveFile(context, filePath, fileName)
         if (!file.isFile) return null
         return fileProviderUri(context, file)?.toString()
     }
@@ -50,7 +45,7 @@ object DownloadFileActions {
                 true
             }.getOrDefault(false)
         }
-        return resolveFile(filePath, fileName).isFile
+        return resolveFile(context, filePath, fileName).isFile
     }
 
     fun openCompletedFile(context: Context, filePath: String, fileName: String): Boolean {
@@ -68,7 +63,7 @@ object DownloadFileActions {
             if (launchViewIntent(context, uri, mime, "查看图片")) return true
             return launchViewIntent(context, uri, "image/*", "查看图片")
         }
-        val file = resolveFile(filePath, fileName)
+        val file = resolveFile(context, filePath, fileName)
         if (!file.isFile) return false
         val uri = fileProviderUri(context, file) ?: return false
         val mime = guessImageMime(fileName)
@@ -84,7 +79,7 @@ object DownloadFileActions {
             if (launchViewIntent(context, uri, mime, "播放视频")) return true
             return launchViewIntent(context, uri, "video/*", "播放视频")
         }
-        val file = resolveFile(filePath, fileName)
+        val file = resolveFile(context, filePath, fileName)
         if (!file.isFile) return false
         val uri = fileProviderUri(context, file) ?: return false
         val mime = guessVideoMime(fileName)
@@ -118,14 +113,15 @@ object DownloadFileActions {
         return startActivitySafe(context, launch)
     }
 
-    fun openViviFolder(context: Context): Boolean {
-        val dir = viviDownloadDir()
-        dir.mkdirs()
-        val docIntent = Intent(Intent.ACTION_VIEW).apply {
-            data = documentsUriForViviFolder()
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    fun openViviFolder(context: Context, location: String): Boolean {
+        val dir = ViviDownloadStorage.ensureRoot(context, location)
+        if (DownloadStorageLocation.normalize(location) == DownloadStorageLocation.PUBLIC_DOWNLOAD) {
+            val docIntent = Intent(Intent.ACTION_VIEW).apply {
+                data = documentsUriForPublicViviFolder()
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (startActivitySafe(context, docIntent)) return true
         }
-        if (startActivitySafe(context, docIntent)) return true
         val folderUri = fileProviderUri(context, dir)
         if (folderUri != null) {
             val folderIntent = Intent(Intent.ACTION_VIEW).apply {
@@ -146,15 +142,17 @@ object DownloadFileActions {
     }
 
     fun openInFileManager(context: Context, filePath: String, fileName: String): Boolean {
-        val file = resolveFile(filePath, fileName)
-        val dir = file.parentFile ?: viviDownloadDir()
-        if (dir.isDirectory) {
-            val docUri = documentsUriForViviFolder()
-            val docIntent = Intent(Intent.ACTION_VIEW).apply {
-                data = docUri
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val file = resolveFile(context, filePath, fileName)
+        val dir = file.parentFile
+        if (dir != null && dir.isDirectory) {
+            val docUri = if (isUnderPublicVivi(context, dir)) documentsUriForPublicViviFolder() else null
+            if (docUri != null) {
+                val docIntent = Intent(Intent.ACTION_VIEW).apply {
+                    data = docUri
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                if (startActivitySafe(context, docIntent)) return true
             }
-            if (startActivitySafe(context, docIntent)) return true
 
             val folderUri = fileProviderUri(context, dir)
             if (folderUri != null) {
@@ -178,11 +176,18 @@ object DownloadFileActions {
         return if (file.isFile) openVideoFile(context, filePath, fileName) else false
     }
 
-    private fun documentsUriForViviFolder(): Uri =
+    private fun documentsUriForPublicViviFolder(): Uri =
         DocumentsContract.buildDocumentUri(
             "com.android.externalstorage.documents",
             "primary:Download/vivi",
         )
+
+    private fun isUnderPublicVivi(context: Context, dir: File): Boolean {
+        val public = ViviDownloadStorage.root(context, DownloadStorageLocation.PUBLIC_DOWNLOAD)
+        val base = public.absolutePath.trimEnd('/')
+        val path = dir.absolutePath.trimEnd('/')
+        return path == base || path.startsWith("$base/")
+    }
 
     private fun fileProviderUri(context: Context, file: File): Uri? =
         runCatching {
