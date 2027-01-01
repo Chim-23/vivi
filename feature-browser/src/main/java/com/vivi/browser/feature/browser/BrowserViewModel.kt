@@ -1365,25 +1365,30 @@ class BrowserViewModel @Inject constructor(
         if (tab.url.isBlank() || tab.url.isViviWelcomeUrl()) return
         val rules = uiState.value.galleryImageBlockRules
         val sourceUrl = tab.url
-        val seed = imageUrl.trim()
-        if (seed.isBlank()) return
-
-        ReaderWebViewHolder.extractGalleryImagesForSeed(tabId, seed, rules) { merged ->
-            val images = if (merged.isEmpty()) {
-                listOf(GalleryImage(url = seed))
-            } else {
-                merged
+        val target = imageUrl.trim()
+        if (!WebPageImageResolver.isHttpOrHttpsUrl(target)) {
+            notifyBrief("当前图片不支持看图模式")
+            return
+        }
+        ReaderWebViewHolder.extractGalleryImages(tabId, rules) { images ->
+            val scanIndex = GalleryImageExtractor.indexOfImageUrl(images, target)
+            val list = when {
+                images.isEmpty() -> GalleryImageExtractor.mergeGalleryImages(target, images)
+                scanIndex >= 0 -> images
+                else -> GalleryImageExtractor.mergeGalleryImages(target, images)
             }
-            val maxIdx = (images.size - 1).coerceAtLeast(0)
-            val found = GalleryImageExtractor.indexOfImageUrl(images, seed)
-            val index = (if (found >= 0) found else 0).coerceIn(0, maxIdx)
-            val focusUrl = images.getOrNull(index)?.url.orEmpty().ifBlank { seed }
+            if (list.isEmpty()) {
+                notifyBrief("未找到正文图片")
+                return@extractGalleryImages
+            }
+            val index = scanIndex.takeIf { it >= 0 }
+                ?: GalleryImageExtractor.indexOfImageUrl(list, target).coerceAtLeast(0)
             openImageGallery(
                 ImageGalleryState(
-                    images = images,
+                    images = list,
                     sourceUrl = sourceUrl,
                     initialIndex = index,
-                    cookieHeader = galleryCookieHeader(sourceUrl, focusUrl),
+                    cookieHeader = galleryCookieHeader(sourceUrl, target),
                     userAgent = galleryUserAgent(),
                 ),
             )
@@ -1409,8 +1414,7 @@ class BrowserViewModel @Inject constructor(
             ?.url
             .orEmpty()
         val initialIndex = if (focusUrl.isNotEmpty()) {
-            GalleryImageExtractor.indexOfImageUrl(images, focusUrl).takeIf { it >= 0 }
-                ?: gallery.initialIndex.coerceIn(0, maxIndex)
+            GalleryImageExtractor.indexOfImageUrl(images, focusUrl).takeIf { it >= 0 } ?: 0
         } else {
             0
         }
